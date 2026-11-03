@@ -48,8 +48,17 @@ Sources: [src/auto-signups.ts](../../src/auto-signups.ts),
   press Who do I play? in your division channel to see who is left."
 - The words "One week" are fixed. If `signups_auto_open_days` is changed to
   14, the message still says one week. Change the text if you change the days.
-- Sent once per season, recorded in the `week_left_reminder_season` config
-  row before sending.
+- Sent once per season. The `week_left_reminder_season` config row is claimed
+  before sending, then filled in with the posted message. It holds JSON:
+  season, the end date the text shows, channel id and message id.
+- It follows end-date changes. The hourly tick compares the stored end date
+  with the season's current one. If the date changed and the reminder is still
+  due, the posted message is edited in place (no new notification). If the end
+  date was cleared, or moved so far out the reminder is not due yet, the
+  message is deleted and the row removed, so it posts again when it is due.
+  A season that has already ended is left alone.
+- Rows from before this change hold just the season number. They count as
+  already posted, but there is no message to edit, so they never change.
 
 ### Opening by hand
 
