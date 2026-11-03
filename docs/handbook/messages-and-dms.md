@@ -18,9 +18,9 @@ list. `docs/arch/channel-registry.md` is a proposal, not the live list.
 | Season-start matchups DM | DM | once every division channel is bootstrapped | `queueSeasonOnboardingDms`, `src/queue.ts` |
 | Season-start post | `#league-announcements` | same moment | `announceSeasonStartIfComplete`, `src/queue.ts`; channels-disabled variant in `web/lib/season-activation.ts` |
 | Division welcome (pinned) | division channel | bootstrap, `/league refresh-welcome`, `/league re-ping`, after a schedule regenerate | `renderDivisionWelcome`, `src/queue.ts` |
-| Quick actions (sticky) | division channel | reposted on a gated tick | `buildStickyActionsMessage`, [src/sticky-actions.ts](../../src/sticky-actions.ts); buttons from [src/division-controls.ts](../../src/division-controls.ts) |
+| Quick actions (sticky) | division channel | reposted on a gated tick; text (season deadline lines) edited in place within a minute of a change, and once after each bot restart | `buildStickyActionsMessage`, [src/sticky-actions.ts](../../src/sticky-actions.ts); buttons from [src/division-controls.ts](../../src/division-controls.ts) |
 | Schedule change: changed / notice | DM | drop, add, replace, regenerate | [src/schedule-change-text.ts](../../src/schedule-change-text.ts); roles new / opponent / regenerated in `src/queue.ts` |
-| One-week-left reminder | `#league-announcements` | N days before planned end | `postWeekLeftReminder`, [src/auto-signups.ts](../../src/auto-signups.ts) |
+| One-week-left reminder | `#league-announcements` | N days before planned end; edited on the hourly tick if the end date changes, deleted and re-posted later if it moves out of range | `postWeekLeftReminder`, [src/auto-signups.ts](../../src/auto-signups.ts) |
 | Signup post (buttons) | signups channel | auto-open, "Open signups", `/league post-signup` | web: `buildSignupPayload`, [web/lib/signup-discord.ts](../../web/lib/signup-discord.ts); bot: `src/signup/signup.ts` |
 | "Are you in?" ask, reminder, last call | DM | round opens; scheduled ticks | `askContent`, `src/signup/signup-reminders.ts` |
 | Roster check-in ("still playing?") | DM | admin enqueues `roster.checkin` | [src/checkin-message.ts](../../src/checkin-message.ts); sender `src/roster-checkin.ts` |

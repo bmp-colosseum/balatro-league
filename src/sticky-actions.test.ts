@@ -3,7 +3,9 @@ import {
   BOT_COMMANDS_STICKY_ID,
   buildBotCommandsStickyMessage,
   buildStickyActionsMessage,
+  shouldEditSticky,
   shouldRepostSticky,
+  stickyAction,
   stickyConfigKey,
   STICKY_LULL_MS,
   STICKY_MIN_INTERVAL_MS,
@@ -180,6 +182,26 @@ describe("buildBotCommandsStickyMessage -- the quick-roll sticky payload", () =>
     const msg = buildBotCommandsStickyMessage();
     expect(typeof msg.content).toBe("string");
     expect((msg.content as string).length).toBeLessThan(200);
+  });
+});
+
+describe("shouldEditSticky / stickyAction -- in-place edit when content moves", () => {
+  it.each<[string, string | null, string, boolean]>([
+    ["content differs", "old", "new", true],
+    ["content identical", "same", "same", false],
+    ["unknown (null) last render -> edit once to re-sync after a restart", null, "same", true],
+  ])("%s", (_n, last, next, expected) => {
+    expect(shouldEditSticky(last, next)).toBe(expected);
+  });
+
+  it("repost wins when the throttle allows it", () => {
+    expect(stickyAction(baseState(), NOW, "old", "new")).toBe("repost");
+  });
+  it("edits when throttled but the content differs", () => {
+    expect(stickyAction(baseState({ newMessagesSincePost: 0 }), NOW, "old", "new")).toBe("edit");
+  });
+  it("does nothing when throttled and the content is unchanged", () => {
+    expect(stickyAction(baseState({ newMessagesSincePost: 0 }), NOW, "same", "same")).toBe("none");
   });
 });
 

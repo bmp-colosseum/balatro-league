@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import fc from "fast-check";
-import { addDays, decideAutoSignups, MS_PER_DAY, type AutoSignupInput, autoSignupsDueAt, weekLeftReminderDue } from "./auto-signups-core.js";
+import { addDays, decideAutoSignups, MS_PER_DAY, type AutoSignupInput, autoSignupsDueAt, weekLeftReminderDue, weekLeftReminderAction, weekLeftReminderContent, parseWeekLeftRecord, serializeWeekLeftRecord, type WeekLeftRecord } from "./auto-signups-core.js";
 
 const SEASON_START = new Date("2026-10-01T00:00:00.000Z");
 
@@ -139,6 +139,77 @@ describe("one week before the end", () => {
     const at = { now: new Date("2026-10-15T00:00:00Z"), activeSeasonNumber: 9, activeSeasonStartedAt: start, lastReminderSeasonNumber: null };
     expect(weekLeftReminderDue({ ...at, autoOpenDays: 0, activeSeasonScheduledEndAt: end })).toBe(false);
     expect(weekLeftReminderDue({ ...at, autoOpenDays: 7, activeSeasonScheduledEndAt: null })).toBe(false);
+  });
+});
+
+describe("weekLeftReminderAction", () => {
+  const start = new Date("2026-09-01T00:00:00Z");
+  const end = new Date("2026-10-15T00:00:00Z"); // due from 2026-10-08
+  const movedEnd = new Date("2026-10-20T00:00:00Z"); // due from 2026-10-13
+  const posted = (over: Partial<WeekLeftRecord> = {}): WeekLeftRecord => ({
+    season: 9,
+    endAt: end.toISOString(),
+    channelId: "c1",
+    messageId: "m1",
+    ...over,
+  });
+  const base = { autoOpenDays: 7, activeSeasonNumber: 9, activeSeasonStartedAt: start };
+
+  it.each<[string, string, Date | null, WeekLeftRecord | null, string]>([
+    ["post: due, no record", "2026-10-09T00:00:00Z", end, null, "post"],
+    ["post: due, record is for an older season", "2026-10-09T00:00:00Z", end, posted({ season: 8 }), "post"],
+    ["none: not due yet, no record", "2026-10-07T00:00:00Z", end, null, "none"],
+    ["none: already posted, same end date", "2026-10-09T00:00:00Z", end, posted(), "none"],
+    ["edit: end date changed, still due", "2026-10-14T00:00:00Z", movedEnd, posted(), "edit"],
+    ["delete-and-reset: end date cleared", "2026-10-09T00:00:00Z", null, posted(), "delete-and-reset"],
+    ["delete-and-reset: moved out, no longer due", "2026-10-09T00:00:00Z", movedEnd, posted(), "delete-and-reset"],
+    ["none: legacy numeric row (no message to touch)", "2026-10-09T00:00:00Z", movedEnd, parseWeekLeftRecord("9"), "none"],
+    ["none: legacy numeric row, end cleared", "2026-10-09T00:00:00Z", null, parseWeekLeftRecord("9"), "none"],
+    ["none: claim without a message id", "2026-10-09T00:00:00Z", movedEnd, posted({ messageId: null }), "none"],
+    ["none: season over, message left alone", "2026-10-16T00:00:00Z", end, posted({ endAt: "x" }), "none"],
+    ["none: season over, end cleared is still delete", "2026-10-16T00:00:00Z", null, posted(), "delete-and-reset"],
+  ])("%s", (_n, now, scheduledEnd, record, kind) => {
+    expect(
+      weekLeftReminderAction({ ...base, now: new Date(now), activeSeasonScheduledEndAt: scheduledEnd, record }).kind,
+    ).toBe(kind);
+  });
+
+  it("none when the feature is off and the end date is cleared", () => {
+    expect(
+      weekLeftReminderAction({ ...base, autoOpenDays: 0, now: new Date("2026-10-09T00:00:00Z"), activeSeasonScheduledEndAt: null, record: posted() }).kind,
+    ).toBe("none");
+  });
+
+  it("none when the feature is off, even with a posted message", () => {
+    expect(
+      weekLeftReminderAction({ ...base, autoOpenDays: 0, now: new Date("2026-10-09T00:00:00Z"), activeSeasonScheduledEndAt: movedEnd, record: posted() }).kind,
+    ).toBe("none");
+  });
+});
+
+describe("weekLeftReminderContent", () => {
+  it("renders the exact announcement with the role ping", () => {
+    expect(weekLeftReminderContent("Season 9", 1792000000, "r1")).toBe(
+      "<@&r1> **One week left in Season 9!** The season ends <t:1792000000:F> (<t:1792000000:R>). " +
+        "Get your remaining matches played before then -- press **Who do I play?** in your division channel to see who is left.",
+    );
+  });
+  it("omits the role prefix when there is no role", () => {
+    expect(weekLeftReminderContent("Season 9", 5, null).startsWith("**One week left in Season 9!**")).toBe(true);
+  });
+});
+
+describe("week-left record storage", () => {
+  it("round-trips the JSON shape", () => {
+    const r: WeekLeftRecord = { season: 9, endAt: "2026-10-15T00:00:00.000Z", channelId: "c", messageId: "m" };
+    expect(parseWeekLeftRecord(serializeWeekLeftRecord(r))).toEqual(r);
+    expect(parseWeekLeftRecord(serializeWeekLeftRecord({ ...r, messageId: null }))).toEqual({ ...r, messageId: null });
+  });
+  it("parses a legacy plain number as a season with no message info", () => {
+    expect(parseWeekLeftRecord("7")).toEqual({ season: 7, endAt: null, channelId: null, messageId: null });
+  });
+  it.each([[null], [undefined], [""], ["abc"], ["{}"], ['{"season":"x"}'], ["null"]])("rejects %s", (raw) => {
+    expect(parseWeekLeftRecord(raw as string | null | undefined)).toBeNull();
   });
 });
 
