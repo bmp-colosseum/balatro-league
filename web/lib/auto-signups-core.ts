@@ -134,8 +134,8 @@ export function weekLeftReminderAction(input: {
       : { kind: "none" };
   }
   if (!record.messageId) return { kind: "none" };
-  if (!end) return { kind: "delete-and-reset" };
   if (!Number.isFinite(input.autoOpenDays) || input.autoOpenDays <= 0) return { kind: "none" };
+  if (!end) return { kind: "delete-and-reset" };
   const nowMs = input.now.getTime();
   if (nowMs >= end.getTime()) return { kind: "none" };
   if (nowMs < autoSignupsDueAt(input).getTime()) return { kind: "delete-and-reset" };

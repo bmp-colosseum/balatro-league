@@ -35,6 +35,7 @@ import {
   weekLeftReminderContent,
   type WeekLeftRecord,
 } from "./auto-signups-core.js";
+import { isDiscordGoneError, isUnknownMessageError } from "./discord-gone.js";
 import { resolveAnnouncementsChannelId } from "./announcements-channel.js";
 
 const DEFAULT_AUTO_OPEN_DAYS = 7;
@@ -194,11 +195,22 @@ async function postWeekLeftReminder(
 
   if (action.kind === "delete-and-reset") {
     if (!record?.channelId || !record.messageId) return;
-    const channel = await getDiscordClient().channels.fetch(record.channelId).catch(() => null);
-    if (channel && channel.isTextBased() && "messages" in channel) {
-      await channel.messages.delete(record.messageId).catch((err) => {
-        if (!isUnknownMessage(err)) throw err;
-      });
+    // Forget the record only once the message is confirmed gone (deleted, or
+    // Unknown Message/Channel). Any other failure throws and leaves the row, so
+    // the next hourly tick retries instead of double-posting later.
+    let channel: Awaited<ReturnType<ReturnType<typeof getDiscordClient>["channels"]["fetch"]>> = null;
+    try {
+      channel = await getDiscordClient().channels.fetch(record.channelId);
+    } catch (err) {
+      if (!isDiscordGoneError(err)) throw err;
+    }
+    if (channel) {
+      if (!channel.isTextBased() || !("messages" in channel)) return;
+      try {
+        await channel.messages.delete(record.messageId);
+      } catch (err) {
+        if (!isDiscordGoneError(err)) throw err;
+      }
     }
     await prisma.leagueConfig.deleteMany({ where: { key: WEEK_LEFT_KEY } });
     await recordAudit({
@@ -225,7 +237,7 @@ async function postWeekLeftReminder(
     try {
       await channel.messages.edit(record.messageId, { content, allowedMentions });
     } catch (err) {
-      if (!isUnknownMessage(err)) throw err;
+      if (!isUnknownMessageError(err)) throw err;
       // Someone deleted it: forget the record so the next tick posts a fresh one.
       await prisma.leagueConfig.deleteMany({ where: { key: WEEK_LEFT_KEY } });
       return;
@@ -266,11 +278,6 @@ async function postWeekLeftReminder(
     summary: `Posted the one-week-left reminder for ${label}`,
     metadata: { channelId },
   });
-}
-
-// Discord REST error 10008: the message is already gone.
-function isUnknownMessage(err: unknown): boolean {
-  return typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === 10008;
 }
 
 export async function runAutoOpenSignupsTick(): Promise<void> {

@@ -56,7 +56,9 @@ Sources: [src/auto-signups.ts](../../src/auto-signups.ts),
   due, the posted message is edited in place (no new notification). If the end
   date was cleared, or moved so far out the reminder is not due yet, the
   message is deleted and the row removed, so it posts again when it is due.
-  A season that has already ended is left alone.
+  A season that has already ended is left alone, unless its end date is
+  cleared (then the message is deleted). If Discord cannot be reached, the
+  row is kept and the next hourly tick retries.
 - Rows from before this change hold just the season number. They count as
   already posted, but there is no message to edit, so they never change.
 

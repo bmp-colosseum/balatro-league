@@ -33,6 +33,7 @@ import { seasonTimelineLines, parseBufferDays } from "./season-timing.js";
 import { playerActionRows } from "./division-controls.js";
 import { randomControlsRow } from "./random-controls.js";
 import { prisma } from "./db.js";
+import { isUnknownMessageError } from "./discord-gone.js";
 import { logDiscordError } from "./log-discord-error.js";
 
 // ---- Tunables -----------------------------------------------------------
@@ -284,7 +285,7 @@ async function tickSticky(client: Client, target: StickyTarget): Promise<void> {
         await channel.messages.edit(storedId, { content: payload.content, allowedMentions: { parse: [] } });
         lastRenderedContent.set(channel.id, next);
       } catch (err) {
-        if (!(typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === 10008)) throw err;
+        if (!isUnknownMessageError(err)) throw err;
         // The stored sticky is gone: post a fresh one.
         await postSticky(channel, target, payload);
       }

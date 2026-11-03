@@ -174,6 +174,12 @@ describe("weekLeftReminderAction", () => {
     ).toBe(kind);
   });
 
+  it("none when the feature is off and the end date is cleared", () => {
+    expect(
+      weekLeftReminderAction({ ...base, autoOpenDays: 0, now: new Date("2026-10-09T00:00:00Z"), activeSeasonScheduledEndAt: null, record: posted() }).kind,
+    ).toBe("none");
+  });
+
   it("none when the feature is off, even with a posted message", () => {
     expect(
       weekLeftReminderAction({ ...base, autoOpenDays: 0, now: new Date("2026-10-09T00:00:00Z"), activeSeasonScheduledEndAt: movedEnd, record: posted() }).kind,
