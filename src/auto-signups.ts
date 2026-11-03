@@ -27,7 +27,14 @@ import { formatSeasonLabel } from "./format-season.js";
 import { signupEmbed, signupButtons, DEFAULT_SEASON_LENGTH_DAYS } from "./signup/signup.js";
 import { enqueueSignupAskKickoff, enqueueLeagueInfoRefresh } from "./queue.js";
 import { env } from "./env.js";
-import { decideAutoSignups, weekLeftReminderDue } from "./auto-signups-core.js";
+import {
+  decideAutoSignups,
+  parseWeekLeftRecord,
+  serializeWeekLeftRecord,
+  weekLeftReminderAction,
+  weekLeftReminderContent,
+  type WeekLeftRecord,
+} from "./auto-signups-core.js";
 import { resolveAnnouncementsChannelId } from "./announcements-channel.js";
 
 const DEFAULT_AUTO_OPEN_DAYS = 7;
@@ -165,52 +172,105 @@ async function postWeekLeftReminder(
   autoOpenDays: number,
 ): Promise<void> {
   const row = await prisma.leagueConfig.findUnique({ where: { key: WEEK_LEFT_KEY } });
-  const last = row ? Number(row.value) : NaN;
-  const due = weekLeftReminderDue({
+  const record = parseWeekLeftRecord(row?.value);
+  const action = weekLeftReminderAction({
     now: new Date(),
     autoOpenDays,
     activeSeasonNumber: active.number,
     activeSeasonStartedAt: active.startedAt,
     activeSeasonScheduledEndAt: active.scheduledEndAt,
-    lastReminderSeasonNumber: Number.isFinite(last) ? last : null,
+    record,
   });
-  if (!due || !active.scheduledEndAt) return;
+  if (action.kind === "none") return;
+
+  const systemActor = { discordId: "system", displayName: "system/auto-signups" };
+  const label = formatSeasonLabel(active);
+  const saveRecord = (r: WeekLeftRecord) =>
+    prisma.leagueConfig.upsert({
+      where: { key: WEEK_LEFT_KEY },
+      create: { key: WEEK_LEFT_KEY, value: serializeWeekLeftRecord(r), updatedBy: "system/auto-signups" },
+      update: { value: serializeWeekLeftRecord(r), updatedBy: "system/auto-signups" },
+    });
+
+  if (action.kind === "delete-and-reset") {
+    if (!record?.channelId || !record.messageId) return;
+    const channel = await getDiscordClient().channels.fetch(record.channelId).catch(() => null);
+    if (channel && channel.isTextBased() && "messages" in channel) {
+      await channel.messages.delete(record.messageId).catch((err) => {
+        if (!isUnknownMessage(err)) throw err;
+      });
+    }
+    await prisma.leagueConfig.deleteMany({ where: { key: WEEK_LEFT_KEY } });
+    await recordAudit({
+      actor: systemActor,
+      action: "season.week-left-reminder-reset",
+      targetType: "Season",
+      targetId: active.id,
+      summary: `Removed the one-week-left reminder for ${label} (end date changed or cleared)`,
+      metadata: { channelId: record.channelId, messageId: record.messageId },
+    });
+    return;
+  }
+
+  if (!active.scheduledEndAt) return;
+  const end = Math.floor(active.scheduledEndAt.getTime() / 1000);
+  const content = weekLeftReminderContent(label, end, active.leaguePlayerRoleId);
+  const allowedMentions = { roles: active.leaguePlayerRoleId ? [active.leaguePlayerRoleId] : [] };
+  const endAt = active.scheduledEndAt.toISOString();
+
+  if (action.kind === "edit") {
+    if (!record?.channelId || !record.messageId) return;
+    const channel = await getDiscordClient().channels.fetch(record.channelId).catch(() => null);
+    if (!channel || !channel.isTextBased() || !("messages" in channel)) return;
+    try {
+      await channel.messages.edit(record.messageId, { content, allowedMentions });
+    } catch (err) {
+      if (!isUnknownMessage(err)) throw err;
+      // Someone deleted it: forget the record so the next tick posts a fresh one.
+      await prisma.leagueConfig.deleteMany({ where: { key: WEEK_LEFT_KEY } });
+      return;
+    }
+    await saveRecord({ ...record, endAt });
+    await recordAudit({
+      actor: systemActor,
+      action: "season.week-left-reminder-edited",
+      targetType: "Season",
+      targetId: active.id,
+      summary: `Updated the one-week-left reminder for ${label} to the new end date`,
+      metadata: { channelId: record.channelId, messageId: record.messageId, endAt },
+    });
+    return;
+  }
 
   const channelId = await resolveAnnouncementsChannelId();
   if (!channelId) {
     console.warn("[signup.auto-open-tick] no announcements channel configured -- skipping week-left reminder");
     return;
   }
-  // Claim the season first so a crash after posting can never post twice.
-  await prisma.leagueConfig.upsert({
-    where: { key: WEEK_LEFT_KEY },
-    create: { key: WEEK_LEFT_KEY, value: String(active.number), updatedBy: "system/auto-signups" },
-    update: { value: String(active.number), updatedBy: "system/auto-signups" },
-  });
+  // Claim the season first (messageId null) so a crash after posting can never post twice.
+  const claim: WeekLeftRecord = { season: active.number, endAt, channelId, messageId: null };
+  await saveRecord(claim);
 
-  const end = Math.floor(active.scheduledEndAt.getTime() / 1000);
-  const label = formatSeasonLabel(active);
-  const role = active.leaguePlayerRoleId ? `<@&${active.leaguePlayerRoleId}> ` : "";
-  const content =
-    `${role}**One week left in ${label}!** The season ends <t:${end}:F> (<t:${end}:R>). ` +
-    `Get your remaining matches played before then -- press **Who do I play?** in your division channel to see who is left.`;
   const channel = await getDiscordClient().channels.fetch(channelId);
   if (!channel || !channel.isSendable()) {
     console.warn(`[signup.auto-open-tick] announcements channel ${channelId} is not sendable`);
     return;
   }
-  await channel.send({
-    content,
-    allowedMentions: { roles: active.leaguePlayerRoleId ? [active.leaguePlayerRoleId] : [] },
-  });
+  const sent = await channel.send({ content, allowedMentions });
+  await saveRecord({ ...claim, messageId: sent.id });
   await recordAudit({
-    actor: { discordId: "system", displayName: "system/auto-signups" },
+    actor: systemActor,
     action: "season.week-left-reminder",
     targetType: "Season",
     targetId: active.id,
     summary: `Posted the one-week-left reminder for ${label}`,
     metadata: { channelId },
   });
+}
+
+// Discord REST error 10008: the message is already gone.
+function isUnknownMessage(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === 10008;
 }
 
 export async function runAutoOpenSignupsTick(): Promise<void> {

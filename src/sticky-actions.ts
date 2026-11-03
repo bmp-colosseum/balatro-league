@@ -91,6 +91,23 @@ export function shouldRepostSticky(state: StickyChannelState, now: number): bool
   return true;
 }
 
+// Should an existing sticky be edited in place? Compares the freshly rendered
+// content with what this process last rendered there. null = unknown (boot, or
+// first sight of the channel): edit once so a restart re-syncs a sticky whose
+// content changed while the bot was down.
+export function shouldEditSticky(lastRendered: string | null, next: string): boolean {
+  return lastRendered === null || lastRendered !== next;
+}
+
+export type StickyAction = "repost" | "edit" | "none";
+
+// Repost wins (it renders the new content anyway); otherwise edit in place
+// when the content moved; otherwise leave it alone.
+export function stickyAction(state: StickyChannelState, now: number, lastRendered: string | null, next: string): StickyAction {
+  if (shouldRepostSticky(state, now)) return "repost";
+  return shouldEditSticky(lastRendered, next) ? "edit" : "none";
+}
+
 // ---- In-memory activity tracking (shell) ---------------------------------
 
 interface ChannelActivity {
@@ -110,6 +127,9 @@ const stickyChannelIds = new Map<string, string>();
 // the activity counter can ignore the sticky's own post while still counting
 // every other message (including the bot's).
 const stickyMessageIds = new Map<string, string>();
+// channelId -> the content this process last rendered for its sticky. Empty on
+// boot (null = unknown, see shouldEditSticky).
+const lastRenderedContent = new Map<string, string>();
 
 function activityFor(channelId: string): ChannelActivity {
   const existing = channelActivity.get(channelId);
@@ -177,9 +197,10 @@ export interface StickyTarget {
   buildPayload: () => BaseMessageOptions | Promise<BaseMessageOptions>;
 }
 
-async function postSticky(channel: TextChannel, target: StickyTarget): Promise<void> {
-  const payload = await target.buildPayload();
-  const sent = await channel.send(payload);
+async function postSticky(channel: TextChannel, target: StickyTarget, payload?: BaseMessageOptions): Promise<void> {
+  const built = payload ?? (await target.buildPayload());
+  const sent = await channel.send(built);
+  lastRenderedContent.set(channel.id, built.content ?? "");
   await prisma.leagueConfig.upsert({
     where: { key: stickyConfigKey(target.stickyId) },
     create: { key: stickyConfigKey(target.stickyId), value: sent.id, updatedBy: "system" },
@@ -253,10 +274,25 @@ async function tickSticky(client: Client, target: StickyTarget): Promise<void> {
       lastMessageAt: activity.lastMessageAt || null,
       stickyIsNotLastMessage,
     };
-    if (!shouldRepostSticky(state, Date.now())) return;
+    const payload = await target.buildPayload();
+    const next = payload.content ?? "";
+    const action = stickyAction(state, Date.now(), lastRenderedContent.get(channel.id) ?? null, next);
+    if (action === "none") return;
+
+    if (action === "edit") {
+      try {
+        await channel.messages.edit(storedId, { content: payload.content, allowedMentions: { parse: [] } });
+        lastRenderedContent.set(channel.id, next);
+      } catch (err) {
+        if (!(typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === 10008)) throw err;
+        // The stored sticky is gone: post a fresh one.
+        await postSticky(channel, target, payload);
+      }
+      return;
+    }
 
     await deleteSticky(channel, storedId);
-    await postSticky(channel, target);
+    await postSticky(channel, target, payload);
   } catch (err) {
     logDiscordError("sticky-actions.tickSticky", err, { channelId: target.channelId });
   }

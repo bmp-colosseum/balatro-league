@@ -63,6 +63,94 @@ export function weekLeftReminderDue(input: {
   return input.now.getTime() >= autoSignupsDueAt(input).getTime();
 }
 
+// The posted-reminder record kept in LeagueConfig `week_left_reminder_season`.
+// messageId is null while the post is only claimed (crash-safe pre-send claim)
+// and for legacy rows, which were just the season number and can't be edited.
+export interface WeekLeftRecord {
+  season: number;
+  endAt: string | null;
+  channelId: string | null;
+  messageId: string | null;
+}
+
+function strOrNull(v: unknown): string | null {
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+// Parses the stored value: new JSON object, or the legacy plain season number
+// ("7" -> { season: 7 } with no message info). Anything else -> null.
+export function parseWeekLeftRecord(raw: string | null | undefined): WeekLeftRecord | null {
+  if (raw == null) return null;
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (typeof parsed === "number") {
+    return Number.isFinite(parsed) ? { season: parsed, endAt: null, channelId: null, messageId: null } : null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const o = parsed as Record<string, unknown>;
+  if (typeof o.season !== "number" || !Number.isFinite(o.season)) return null;
+  return { season: o.season, endAt: strOrNull(o.endAt), channelId: strOrNull(o.channelId), messageId: strOrNull(o.messageId) };
+}
+
+export function serializeWeekLeftRecord(record: WeekLeftRecord): string {
+  return JSON.stringify({ season: record.season, endAt: record.endAt, channelId: record.channelId, messageId: record.messageId });
+}
+
+export type WeekLeftReminderAction = { kind: "none" } | { kind: "post" } | { kind: "edit" } | { kind: "delete-and-reset" };
+
+// What the hourly tick should do about the "one week left" announcement.
+//  post             -- due and nothing recorded for this season
+//  edit             -- posted message exists, end date changed, still due
+//  delete-and-reset -- posted message exists, end date cleared or moved so far
+//                      out the reminder isn't due yet (it re-posts later)
+//  none             -- everything else, incl. legacy rows (no message to touch)
+//                      and a season already over (leave the message alone)
+export function weekLeftReminderAction(input: {
+  now: Date;
+  autoOpenDays: number;
+  activeSeasonNumber: number;
+  activeSeasonStartedAt: Date;
+  activeSeasonScheduledEndAt: Date | null;
+  record: WeekLeftRecord | null;
+}): WeekLeftReminderAction {
+  const { record } = input;
+  const end = input.activeSeasonScheduledEndAt;
+  if (!record || record.season !== input.activeSeasonNumber) {
+    return weekLeftReminderDue({
+      now: input.now,
+      autoOpenDays: input.autoOpenDays,
+      activeSeasonNumber: input.activeSeasonNumber,
+      activeSeasonStartedAt: input.activeSeasonStartedAt,
+      activeSeasonScheduledEndAt: end,
+      lastReminderSeasonNumber: null,
+    })
+      ? { kind: "post" }
+      : { kind: "none" };
+  }
+  if (!record.messageId) return { kind: "none" };
+  if (!end) return { kind: "delete-and-reset" };
+  if (!Number.isFinite(input.autoOpenDays) || input.autoOpenDays <= 0) return { kind: "none" };
+  const nowMs = input.now.getTime();
+  if (nowMs >= end.getTime()) return { kind: "none" };
+  if (nowMs < autoSignupsDueAt(input).getTime()) return { kind: "delete-and-reset" };
+  return record.endAt !== end.toISOString() ? { kind: "edit" } : { kind: "none" };
+}
+
+// The announcement text -- one builder for the first post and every edit.
+export function weekLeftReminderContent(label: string, endUnixSeconds: number, roleId: string | null): string {
+  const role = roleId ? `<@&${roleId}> ` : "";
+  return (
+    `${role}**One week left in ${label}!** The season ends <t:${endUnixSeconds}:F> (<t:${endUnixSeconds}:R>). ` +
+    `Get your remaining matches played before then -- press **Who do I play?** in your division channel to see who is left.`
+  );
+}
+
 export type AutoSignupDecision =
   // autoOpenDays <= 0 -- feature disabled, nothing else matters.
   | { action: "off" }
