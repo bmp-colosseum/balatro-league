@@ -11,7 +11,7 @@ import { resyncSeasonSchedules } from "@/lib/schedule-sync";
 import { lockDivisionSchedules, lockOneDivision } from "@/lib/lock-schedule";
 import { captureDivisionPairings, notifyScheduleRegenerated } from "@/lib/schedule-regenerate";
 import { getPlacementRules, setPlacementRules } from "@/lib/placement-rules";
-import { formatSeasonLabel, formatDivisionName, nextSeasonNumber } from "@/lib/format-season";
+import { formatSeasonLabel, formatDivisionName, nextDivisionGroupNumber, nextSeasonNumber } from "@/lib/format-season";
 import {
   editChannelMessage,
   fetchDiscordUser,
@@ -124,23 +124,22 @@ export async function addDivisionToTier(formData: FormData) {
   if (!tier || tier.seasonId !== seasonId) {
     redirect(`/seasons/${seasonId}?err=${encodeURIComponent("That tier isn't part of this season.")}`);
   }
-  // Pick the next groupNumber + auto-name. If the tier currently has
-  // a single division named just the tier name (e.g. "Legendary"),
-  // we still increment — the new one becomes "Legendary 2" and admin
-  // can rename the first one if they want consistency.
+  // Pick the lowest free groupNumber (a deleted "Common 3" comes back as
+  // "Common 3", not "Common 5") and the canonical name for the new count.
+  // If the tier currently has a single division named just the tier name
+  // (e.g. "Legendary"), the new one becomes "Legendary 2" and admin can
+  // rename the first one if they want consistency.
   const existing = await prisma.division.findMany({
     where: { tierId },
     select: { groupNumber: true },
-    orderBy: { groupNumber: "desc" },
-    take: 1,
   });
-  const nextGroup = (existing[0]?.groupNumber ?? 0) + 1;
+  const nextGroup = nextDivisionGroupNumber(existing.map((d) => d.groupNumber));
   const created = await prisma.division.create({
     data: {
       seasonId,
       tierId,
       groupNumber: nextGroup,
-      name: `${tier!.name} ${nextGroup}`,
+      name: formatDivisionName(tier!.name, nextGroup, existing.length + 1),
     },
   });
   recordAudit({

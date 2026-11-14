@@ -124,6 +124,12 @@ then the button "Set up the season - place N players".
   "correct" stored counts to a size rule without asking the organiser.
 - Building creates nothing in Discord. Channels and roles appear at
   activation.
+- While the season is still a draft, the public season page `/seasons/{id}`
+  lets an admin add an empty division to a tier or delete an empty one
+  (`addDivisionToTier` / `deleteDivision` in `web/app/admin/seasons/actions.ts`).
+  A new division takes the lowest free number in its tier, so deleting
+  "Common 3" and adding again gives "Common 3" back, never "Common 5".
+  Deleting refuses while the division has members or match rows.
 
 ## 3. Starting a season
 

@@ -22,6 +22,16 @@ export function formatDivisionName(tierName: string, groupNumber: number, divisi
   return `${tierName} ${groupNumber}`;
 }
 
+// Number for a division added to a tier: the LOWEST positive number not
+// already taken, so deleting "Common 3" and adding again gives "Common 3"
+// back, not "Common 5". Pure; the caller passes the tier's current numbers.
+export function nextDivisionGroupNumber(taken: readonly number[]): number {
+  const used = new Set(taken);
+  let n = 1;
+  while (used.has(n)) n++;
+  return n;
+}
+
 // Pick the next available number for a brand-new season. Caller is
 // responsible for the actual DB write — this just suggests the value.
 export async function nextSeasonNumber(prisma: { season: { aggregate: (args: { _max: { number: true } }) => Promise<{ _max: { number: number | null } }> } }): Promise<number> {
