@@ -6,6 +6,7 @@ import { auth } from "@/auth";
 import { requireAdmin } from "@/lib/admin";
 import { actorFromAdminUser, recordAudit } from "@/lib/audit";
 import { dropPlayerFromDivision, describeDrop } from "@/lib/drop-player";
+import { parseDropMode, formString } from "@/lib/drop-mode-core";
 import { reinstateDroppedPlayer } from "@/lib/reinstate-player";
 import { prisma } from "@/lib/prisma";
 import { reportSetFromWeb } from "@/lib/report";
@@ -102,8 +103,8 @@ export async function dropDivisionMember(formData: FormData) {
   const divisionId = String(formData.get("divisionId") ?? "");
   const playerId = String(formData.get("playerId") ?? "");
   const reason = String(formData.get("reason") ?? "").trim();
-  // "yes" / "no" from the two buttons; absent means refill.
-  const refill = String(formData.get("refill") ?? "yes") !== "no";
+  // `mode` (refill|repair|none) wins; legacy forms send only refill=yes|no.
+  const mode = parseDropMode(formString(formData.get("mode")), formString(formData.get("refill")));
   if (!divisionId || !playerId) return;
 
   const division = await prisma.division.findUnique({ where: { id: divisionId }, select: { seasonId: true } });
@@ -115,7 +116,7 @@ export async function dropDivisionMember(formData: FormData) {
     playerId,
     divisionId,
     seasonId: division.seasonId,
-    refill,
+    mode,
     reason: reason || null,
     actor: actorFromAdminUser(user),
   });

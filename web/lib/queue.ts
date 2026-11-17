@@ -190,7 +190,7 @@ export async function enqueueStripDivisionRole(job: {
 // "regenerated" — the division's schedule was rebuilt and this player's
 // opponents changed; departedName/newName aren't applicable.
 export async function enqueueScheduleChange(job: {
-  recipients: Array<{ playerId: string; role: "new" | "opponent" | "regenerated" | "changed" | "notice"; removed?: string[]; added?: string[] }>;
+  recipients: Array<{ playerId: string; role: "new" | "opponent" | "regenerated" | "changed" | "notice"; removed?: string[]; added?: string[]; moved?: string[] }>;
   divisionName: string;
   departedName?: string;
   newName?: string;
@@ -201,7 +201,7 @@ export async function enqueueScheduleChange(job: {
   for (const r of job.recipients) {
     await boss.send(
       "notify.schedule-change",
-      { playerId: r.playerId, role: r.role, divisionName: job.divisionName, departedName: job.departedName, newName: job.newName, removed: r.removed, added: r.added, countBest: job.countBest },
+      { playerId: r.playerId, role: r.role, divisionName: job.divisionName, departedName: job.departedName, newName: job.newName, removed: r.removed, added: r.added, moved: r.moved, countBest: job.countBest },
       { retryLimit: 3, retryBackoff: true },
     );
   }

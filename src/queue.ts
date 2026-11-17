@@ -100,6 +100,8 @@ interface ScheduleChangeJob {
   // Display names of the opponents this player lost / gained (role "changed").
   removed?: string[];
   added?: string[];
+  // Opponents still in the division whose match was swapped out (repair drop).
+  moved?: string[];
   // Best-N seasons: how many results count for everyone after a dropout.
   countBest?: number;
   divisionName: string;
@@ -375,7 +377,7 @@ export async function initQueue(): Promise<void> {
       for (const job of jobs) {
         const client = tryGetDiscordClient();
         if (!client) throw new Error("Discord client not ready — will retry");
-        const { playerId, role, divisionName, departedName, newName, removed = [], added = [], countBest } = job.data;
+        const { playerId, role, divisionName, departedName, newName, removed = [], added = [], moved = [], countBest } = job.data;
         const player = await prisma.player.findUnique({ where: { id: playerId }, select: { discordId: true } });
         if (!player) return;
         const embed = await buildScheduleEmbed(playerId);
@@ -383,7 +385,7 @@ export async function initQueue(): Promise<void> {
           role === "new"
             ? `👋 You've been added to **${divisionName}**, taking **${nameMd(departedName ?? "")}**'s spot. Here's your schedule — reach out to your opponents to set up games:`
             : role === "changed"
-              ? changedScheduleText(divisionName, removed, added, { departedName, countBest })
+              ? changedScheduleText(divisionName, removed, added, { departedName, countBest, moved })
             : role === "notice"
               ? divisionNoticeText(divisionName, departedName ?? "A player", countBest)
             : role === "opponent"

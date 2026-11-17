@@ -18,24 +18,27 @@ import { resyncSeasonSchedules } from "@/lib/schedule-sync";
 import { recomputeDivisionStandings } from "@/lib/standings-cache";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { removeGuildMemberRole } from "@/lib/discord";
+import type { DropMode } from "@/lib/drop-mode-core";
 
 export interface DropPlayerArgs {
   playerId: string;
   divisionId: string;
   seasonId: string;
-  // Draw replacement matchups for the leaver's opponents (true) or leave
-  // them one match short (false).
-  refill: boolean;
+  // "refill": draw replacement matchups for the leaver's opponents, add-only.
+  // "repair": as refill, but unplayed matches between remaining players may be
+  // moved so everyone reaches their slate. "none": leave them one match short.
+  mode: DropMode;
   reason?: string | null;
   actor: AuditActor;
 }
 
 export type DropPlayerResult =
   | { outcome: "not-a-member" }
-  | { outcome: "dropped"; name: string; voided: number; created: number; told: number; countBest: number | null };
+  | { outcome: "dropped"; name: string; voided: number; created: number; moved: number; told: number; countBest: number | null };
 
 export async function dropPlayerFromDivision(args: DropPlayerArgs): Promise<DropPlayerResult> {
-  const { playerId, divisionId, seasonId, refill, actor } = args;
+  const { playerId, divisionId, seasonId, mode, actor } = args;
+  const refill = mode !== "none";
   const reason = args.reason?.trim() || null;
 
   const membership = await prisma.divisionMember.findUnique({
@@ -97,6 +100,7 @@ export async function dropPlayerFromDivision(args: DropPlayerArgs): Promise<Drop
     beforeByDivision: new Map([[divisionId, pairingsBefore]]),
     fill: refill,
     notice,
+    repairDivisionIds: mode === "repair" ? new Set([divisionId]) : undefined,
   });
 
   // Everyone else in the division hears the same news once.
@@ -123,27 +127,20 @@ export async function dropPlayerFromDivision(args: DropPlayerArgs): Promise<Drop
     action: "division.drop",
     targetType: "DivisionMember",
     targetId: membership.id,
-    summary: `${reason ? `Dropped (${reason})` : "Dropped"}${refill ? ", opponents refilled" : ", no new matches"}`,
-    metadata: { divisionId, playerId, reason, refill, countBest: countBest ?? null },
+    summary: `${reason ? `Dropped (${reason})` : "Dropped"}${mode === "repair" ? ", opponents re-paired" : refill ? ", opponents refilled" : ", no new matches"}`,
+    metadata: { divisionId, playerId, reason, mode, refill, countBest: countBest ?? null },
   });
   return {
     outcome: "dropped",
     name: departed?.displayName ?? "Player",
     voided: voided.count,
     created: resync.created,
+    moved: resync.moved,
     told: changedIds.size + others.length,
     countBest: countBest ?? null,
   };
 }
 
-// One-line summary for the ?ok= callout after a drop.
-export function describeDrop(r: Extract<DropPlayerResult, { outcome: "dropped" }>): string {
-  const parts = [
-    `${r.name} dropped`,
-    `${r.voided} unplayed match${r.voided === 1 ? "" : "es"} voided`,
-    r.created > 0 ? `${r.created} new matchup${r.created === 1 ? "" : "s"} drawn` : "no new matchups",
-    `${r.told} player${r.told === 1 ? "" : "s"} told by DM`,
-  ];
-  if (r.countBest) parts.push(`division now counts best ${r.countBest}`);
-  return parts.join(", ") + ".";
-}
+// One-line summary for the ?ok= callout after a drop (pure, tested in
+// drop-describe-core.test.ts).
+export { describeDrop } from "@/lib/drop-describe-core";

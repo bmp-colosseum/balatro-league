@@ -8,6 +8,9 @@ export interface ScheduleNoticeExtra {
   departedName?: string;
   // Under best-N scoring: how many results now count for everyone in the division.
   countBest?: number;
+  // Opponents whose match with this player was swapped out although they are
+  // still in the division (a drop in repair mode moved it).
+  moved?: string[];
 }
 
 function bestNLine(countBest: number | undefined): string | null {
@@ -38,6 +41,13 @@ export function changedScheduleText(
   if (removed.length > 0) {
     parts.push(
       `Your match against ${names(removed)} is off -- ${removed.length === 1 ? "they left" : "they have left"} the division, so if you had a time arranged, you can drop that plan.`,
+    );
+  }
+  const moved = extra.moved ?? [];
+  if (moved.length > 0) {
+    const after = extra.departedName ? ` after **${nameMd(extra.departedName)}** left` : "";
+    parts.push(
+      `Your ${moved.length === 1 ? "match" : "matches"} against ${names(moved)} ${moved.length === 1 ? "has" : "have"} been swapped out to keep everyone's schedule even${after}, so if you had a time arranged, you can drop that plan.`,
     );
   }
   if (added.length > 0) {

@@ -12,7 +12,7 @@ import "server-only";
 // this here means the three call sites can't drift on who gets DM'd.
 
 import { prisma } from "@/lib/prisma";
-import { diffOpponents, type Pairing } from "@/lib/schedule-diff-core";
+import { diffOpponents, splitLostOpponents, type Pairing } from "@/lib/schedule-diff-core";
 import { enqueueScheduleChange } from "@/lib/queue";
 
 export async function captureDivisionPairings(divisionId: string): Promise<Pairing[]> {
@@ -43,11 +43,15 @@ export async function notifyScheduleRegenerated(
   const changed = diffOpponents(before, after);
   if (changed.length === 0) return 0;
 
+  // Every ACTIVE member (not just the changed ones): a lost opponent who is
+  // still active here was moved, not departed, and the DM words that apart.
   const activeMembers = await prisma.divisionMember.findMany({
-    where: { divisionId, status: "ACTIVE", playerId: { in: changed.map((c) => c.playerId) } },
+    where: { divisionId, status: "ACTIVE" },
     select: { playerId: true },
   });
-  const activeIds = new Set(activeMembers.map((m) => m.playerId));
+  const divisionActiveIds = new Set(activeMembers.map((m) => m.playerId));
+  const changedIds = new Set(changed.map((c) => c.playerId));
+  const activeIds = new Set([...divisionActiveIds].filter((id) => changedIds.has(id)));
   // Names for the "changed" wording: who each player lost and gained.
   const opponentIds = [...new Set(changed.flatMap((c) => [...c.removed, ...c.added]))];
   const opponents = opponentIds.length
@@ -56,12 +60,17 @@ export async function notifyScheduleRegenerated(
   const nameOf = new Map(opponents.map((p) => [p.id, p.displayName]));
   const recipients = changed
     .filter((c) => activeIds.has(c.playerId))
-    .map((c) => ({
-      playerId: c.playerId,
-      role,
-      removed: c.removed.map((id) => nameOf.get(id) ?? "a player"),
-      added: c.added.map((id) => nameOf.get(id) ?? "a player"),
-    }));
+    .map((c) => {
+      const lost = splitLostOpponents(c.removed, divisionActiveIds);
+      const nameFor = (id: string) => nameOf.get(id) ?? "a player";
+      return {
+        playerId: c.playerId,
+        role,
+        removed: lost.removed.map(nameFor),
+        added: c.added.map(nameFor),
+        ...(lost.moved.length > 0 ? { moved: lost.moved.map(nameFor) } : {}),
+      };
+    });
   if (recipients.length === 0) return 0;
 
   await enqueueScheduleChange({ recipients, divisionName, departedName: extra.departedName, countBest: extra.countBest }).catch((err) =>
