@@ -56,6 +56,8 @@ export interface DropPreviewInput {
   activeMemberIds: string[]; // INCLUDING the leaver
   matches: ExistingMatch[]; // all LEAGUE_BO2 matches of the division
   target: number; // already-resolved opponents-per-player degree
+  // Avoided pairs the real resync never draws; the preview must skip them too.
+  forbidden?: ReadonlyArray<readonly [string, string]>;
 }
 
 export interface DropPreview {
@@ -318,7 +320,7 @@ export function planDivisionRepair(
 }
 
 export function previewDrop(input: DropPreviewInput): DropPreview {
-  const { leaverId, matches, target } = input;
+  const { leaverId, matches, target, forbidden } = input;
   const remaining = uniqueSorted(input.activeMemberIds.filter((id) => id !== leaverId));
 
   const leaverMatches = matches.filter((m) => m.playerAId === leaverId || m.playerBId === leaverId);
@@ -364,13 +366,13 @@ export function previewDrop(input: DropPreviewInput): DropPreview {
     refillMissing = parity;
     repairMissing = parity;
   } else {
-    const plan = planDivisionResync(remaining, matches, target);
+    const plan = planDivisionResync(remaining, matches, target, forbidden);
     const createPairs = sortedPairs(plan.createPairs);
     const short = shortAfter(remaining, matches, target, createPairs);
     refill = { voidedIds, movedIds: [], createPairs, short, everyoneWhole: short.length === 0 };
     refillMissing = totalMissing(short);
 
-    const rp = planDivisionRepair(remaining, matches, target);
+    const rp = planDivisionRepair(remaining, matches, target, forbidden);
     repair = {
       voidedIds,
       movedIds: rp.moveIds,

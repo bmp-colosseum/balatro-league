@@ -657,3 +657,32 @@ describe("planDivisionRepair properties", () => {
     );
   });
 });
+
+describe("previewDrop honours avoided pairs", () => {
+  // After z leaves, a and b each need one game and a-b is the only free pair.
+  const matches = [
+    played("m-ac", "a", "c"),
+    played("m-bc", "b", "c"),
+    unplayed("m-az", "a", "z"),
+    unplayed("m-bz", "b", "z"),
+  ];
+  const base = { leaverId: "z", activeMemberIds: ["a", "b", "c", "z"], matches, target: 2 };
+
+  test("without the list, refill pairs a with b", () => {
+    const p = previewDrop(base);
+    expect(p.refill.createPairs).toEqual([["a", "b"]]);
+    expect(p.refill.everyoneWhole).toBe(true);
+  });
+
+  test("an avoided a-b pair is never drawn by refill or repair", () => {
+    const p = previewDrop({ ...base, forbidden: [["b", "a"]] });
+    expect(p.refill.createPairs).toEqual([]);
+    expect(p.repair.createPairs).toEqual([]);
+    expect(p.repair.movedIds).toEqual([]);
+    expect(p.refill.short).toEqual([
+      { playerId: "a", missing: 1 },
+      { playerId: "b", missing: 1 },
+    ]);
+    expect(p.repairHelps).toBe(false);
+  });
+});
