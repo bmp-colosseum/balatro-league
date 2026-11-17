@@ -23,16 +23,31 @@ under "Roster tools". Neither is in the nav.
 
 ## Drop a player
 
-1. Open `/divisions/{id}` and scroll to "Admin tools", Members table.
-2. On the player's row press "Drop and refill" (opponents get replacement
-   matches) or "Drop, no new matches" (opponents end one match short).
-3. Confirm the dialog.
-4. Result: unplayed matches against them are removed, played ones stand,
+1. Open `/divisions/{id}`, "Admin tools", Members table, and press "Drop..."
+   on the player's row. (The same "Drop..." link is in the Admin card on
+   `/profile/{id}`.) Both open the drop preview at
+   `/admin/divisions/{id}/drop/{playerId}`. Nothing is changed yet.
+2. Read the one-sentence summary at the top: it says whether everyone can
+   keep a full schedule and what that takes. Under best-N scoring a line also
+   says how many results per player count after the drop.
+3. Compare the option cards, each showing exactly what it would do:
+   - Replace: allowed only while no result is recorded for the player; the
+     card links to the season's roster tools, where the replace form lives.
+   - Drop and refill: their unplayed matches are removed and replacements are
+     drawn (the whole division is redrawn if nothing has been played yet).
+   - Drop and re-pair: shown only when it does better than a refill. It also
+     removes some unplayed matches between the remaining players ("A vs B is
+     removed") so that everyone can reach a full schedule.
+   - Drop with no new matches: opponents end one match short.
+   The recommended card is marked. An option that cannot be used is greyed
+   out with the reason.
+4. Optionally type a reason, press the option's button and confirm the dialog.
+5. Result: unplayed matches against them are removed, played ones stand,
    affected players are DM'd, standings recompute. Their division Discord
    role (and channel access) is removed; the season League Player role stays
    since they still took part this season.
 
-The same two buttons exist on `/profile/{id}`. Details in
+Details in
 [scheduling-and-roster-changes.md](scheduling-and-roster-changes.md).
 
 ## Add a player mid-season
