@@ -9,6 +9,7 @@ import "server-only";
 // roster action and to expose as a manual "re-sync" button.
 
 import { prisma } from "@/lib/prisma";
+import { planDivisionRepair } from "@/lib/drop-preview-core";
 import { planDivisionResync, needsCleanRegenerate, scheduleDegree, type ExistingMatch } from "@/lib/schedule";
 import { lockOneDivision } from "@/lib/lock-schedule";
 import { notifyScheduleRegenerated } from "@/lib/schedule-regenerate";
@@ -21,8 +22,15 @@ import type { Pairing } from "@/lib/schedule-diff-core";
 // captured beforehand, so the change DMs compare against the real "before".
 export async function resyncSeasonSchedules(
   seasonId: string,
-  opts: { beforeByDivision?: Map<string, Pairing[]>; fill?: boolean; notice?: { departedName?: string; countBest?: number } } = {},
-): Promise<{ pruned: number; created: number }> {
+  opts: {
+    beforeByDivision?: Map<string, Pairing[]>;
+    fill?: boolean;
+    notice?: { departedName?: string; countBest?: number };
+    // Divisions whose fill may MOVE unplayed matches between remaining players
+    // (planDivisionRepair) instead of only adding; see the guard below.
+    repairDivisionIds?: ReadonlySet<string>;
+  } = {},
+): Promise<{ pruned: number; created: number; moved: number }> {
   // fill=false: prune orphaned matchups and tell the affected players, but
   // create nothing new. The TO's choice when a season scores best-N: a
   // leaver's opponents simply play one match fewer and everyone counts their
@@ -38,7 +46,7 @@ export async function resyncSeasonSchedules(
     (await prisma.match.count({
       where: { format: "LEAGUE_BO2", status: "PENDING", gamesWonA: 0, gamesWonB: 0, division: { seasonId } },
     })) > 0;
-  if (!flag?.scheduleLocked && !hasPreCreated) return { pruned: 0, created: 0 };
+  if (!flag?.scheduleLocked && !hasPreCreated) return { pruned: 0, created: 0, moved: 0 };
 
   const season = await prisma.season.findUnique({
     where: { id: seasonId },
@@ -58,7 +66,7 @@ export async function resyncSeasonSchedules(
       },
     },
   });
-  if (!season) return { pruned: 0, created: 0 };
+  if (!season) return { pruned: 0, created: 0, moved: 0 };
   // Self-heal a stale flag so every consumer that reads season.scheduleLocked
   // (standings, admin match-fixing, /schedule, …) starts filtering correctly.
   if (!flag?.scheduleLocked) {
@@ -69,6 +77,7 @@ export async function resyncSeasonSchedules(
 
   let pruned = 0;
   let created = 0;
+  let moved = 0;
   for (let idx = 0; idx < season.divisions.length; idx++) {
     const d = season.divisions[idx]!;
     const memberIds = d.members.map((m) => m.playerId);
@@ -98,30 +107,79 @@ export async function resyncSeasonSchedules(
       await notifyScheduleRegenerated(d.id, d.name, pairingsBefore, "regenerated", opts.notice ?? {});
       continue;
     }
-    const plan = planDivisionResync(memberIds, matches, target, forbidden);
+    let plan: { pruneIds: string[]; createPairs: [string, string][] } = planDivisionResync(memberIds, matches, target, forbidden);
+    let didMove = false;
+
+    // Repair mode: the plan may also move unplayed matches between remaining
+    // players. The moved rows are deleted with a guarded where clause inside the
+    // same transaction that creates the replacement pairs; if a result landed
+    // since the plan was computed the whole transaction rolls back and this
+    // division falls back to the add-only path on freshly loaded matches.
+    if (fill && opts.repairDivisionIds?.has(d.id)) {
+      const repair = planDivisionRepair(memberIds, matches, target, forbidden);
+      if (repair.moveIds.length === 0) {
+        plan = repair;
+      } else {
+        try {
+          await prisma.$transaction(async (tx) => {
+            if (repair.pruneIds.length) {
+              await tx.match.deleteMany({ where: { id: { in: repair.pruneIds } } });
+            }
+            const del = await tx.match.deleteMany({
+              where: { id: { in: repair.moveIds }, divisionId: d.id, ...PRECREATED },
+            });
+            if (del.count !== repair.moveIds.length) throw new MoveGuardError();
+            if (repair.createPairs.length) {
+              await tx.match.createMany({ data: pairRows(d.id, repair.createPairs), skipDuplicates: true });
+            }
+          });
+          pruned += repair.pruneIds.length;
+          created += repair.createPairs.length;
+          moved += repair.moveIds.length;
+          didMove = true;
+          plan = { pruneIds: [], createPairs: [] };
+          await notifyScheduleRegenerated(d.id, d.name, pairingsBefore, "changed", opts.notice ?? {});
+        } catch (err) {
+          if (!(err instanceof MoveGuardError)) throw err;
+          const fresh = await prisma.match.findMany({
+            where: { divisionId: d.id, format: "LEAGUE_BO2" },
+            select: { id: true, playerAId: true, playerBId: true, status: true, gamesWonA: true, gamesWonB: true },
+          });
+          plan = planDivisionResync(memberIds, fresh as ExistingMatch[], target, forbidden);
+        }
+      }
+    }
+    if (didMove) continue;
 
     if (plan.pruneIds.length) {
       await prisma.match.deleteMany({ where: { id: { in: plan.pruneIds } } });
       pruned += plan.pruneIds.length;
     }
     if (fill && plan.createPairs.length) {
-      await prisma.match.createMany({
-        data: plan.createPairs.map(([a, b]) => ({
-          divisionId: d.id,
-          playerAId: a,
-          playerBId: b,
-          format: "LEAGUE_BO2" as const,
-          status: "PENDING" as const,
-          gamesWonA: 0,
-          gamesWonB: 0,
-        })),
-        skipDuplicates: true,
-      });
+      await prisma.match.createMany({ data: pairRows(d.id, plan.createPairs), skipDuplicates: true });
       created += plan.createPairs.length;
     }
     if (plan.pruneIds.length || (fill && plan.createPairs.length)) {
       await notifyScheduleRegenerated(d.id, d.name, pairingsBefore, "changed", opts.notice ?? {});
     }
   }
-  return { pruned, created };
+  return { pruned, created, moved };
+}
+
+// A pre-created, untouched league match: the only kind a repair may delete.
+const PRECREATED = { format: "LEAGUE_BO2", status: "PENDING", gamesWonA: 0, gamesWonB: 0 } as const;
+
+class MoveGuardError extends Error {
+  constructor() {
+    super("a moved match changed since the repair plan was computed");
+  }
+}
+
+function pairRows(divisionId: string, pairs: ReadonlyArray<readonly [string, string]>) {
+  return pairs.map(([a, b]) => ({
+    divisionId,
+    playerAId: a,
+    playerBId: b,
+    ...PRECREATED,
+  }));
 }

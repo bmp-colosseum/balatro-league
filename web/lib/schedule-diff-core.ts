@@ -36,6 +36,20 @@ function opponentsByPlayer(pairings: Pairing[]): Map<string, Set<string>> {
   return byPlayer;
 }
 
+// Splits the opponents a player lost into those who left the division
+// ("removed": no longer ACTIVE) and those who are still ACTIVE here but whose
+// match with this player was swapped out to even the slate ("moved"). Order of
+// the input is preserved within each list.
+export function splitLostOpponents(
+  lostIds: readonly string[],
+  activeIds: ReadonlySet<string>,
+): { removed: string[]; moved: string[] } {
+  const removed: string[] = [];
+  const moved: string[] = [];
+  for (const id of lostIds) (activeIds.has(id) ? moved : removed).push(id);
+  return { removed, moved };
+}
+
 // Returns, per player whose opponent set changed between `before` and
 // `after`, the opponents gained and lost -- sorted, deduped, and independent
 // of the order either pairing list was built in. A player whose set is

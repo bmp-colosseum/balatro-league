@@ -1,6 +1,29 @@
 import { describe, it, expect } from "vitest";
 import fc from "fast-check";
-import { diffOpponents, type Pairing } from "./schedule-diff-core.js";
+import { diffOpponents, splitLostOpponents, type Pairing } from "./schedule-diff-core.js";
+
+describe("splitLostOpponents", () => {
+  const active = new Set(["a", "b", "c"]);
+  it.each([
+    { name: "nobody lost", lost: [], removed: [], moved: [] },
+    { name: "leaver only is removed", lost: ["x"], removed: ["x"], moved: [] },
+    { name: "still-active opponent is moved", lost: ["b"], removed: [], moved: ["b"] },
+    { name: "mixed keeps input order in each list", lost: ["c", "x", "a", "y"], removed: ["x", "y"], moved: ["c", "a"] },
+  ])("$name", ({ lost, removed, moved }) => {
+    expect(splitLostOpponents(lost, active)).toEqual({ removed, moved });
+  });
+
+  it("partitions: every lost id lands in exactly one list", () => {
+    fc.assert(
+      fc.property(fc.array(fc.constantFrom("a", "b", "c", "x", "y")), (lost) => {
+        const { removed, moved } = splitLostOpponents(lost, active);
+        expect(removed.length + moved.length).toBe(lost.length);
+        expect(removed.every((id) => !active.has(id))).toBe(true);
+        expect(moved.every((id) => active.has(id))).toBe(true);
+      }),
+    );
+  });
+});
 
 describe("diffOpponents", () => {
   it("no change -> empty diff", () => {

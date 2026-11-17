@@ -32,6 +32,30 @@ describe("changedScheduleText", () => {
     expect(text).not.toContain("reach out to set up a time");
   });
 
+  it("says a moved match was swapped out, naming who left", () => {
+    const text = changedScheduleText("Rare 3", ["Lan"], ["Torb22"], { departedName: "Lan", moved: ["Mo"] });
+    expect(text).toBe(
+      "\u{1F504} **Schedule update -- Rare 3.** Your match against **Lan** is off -- they left the division, so if you had a time arranged, you can drop that plan. Your match against **Mo** has been swapped out to keep everyone's schedule even after **Lan** left, so if you had a time arranged, you can drop that plan. You now play **Torb22** instead -- reach out to set up a time. Everything else on your schedule stays as it was. Here is your current schedule:",
+    );
+  });
+
+  it("moved sentence without a departed name, plural wording", () => {
+    const text = changedScheduleText("Rare 3", [], ["Z"], { moved: ["A", "B"] });
+    expect(text).toContain(
+      "Your matches against **A** and **B** have been swapped out to keep everyone's schedule even, so if you had a time arranged, you can drop that plan. You now play **Z** instead",
+    );
+    expect(text).not.toContain("left");
+    expect(text).not.toContain("is off");
+  });
+
+  it("an empty moved list leaves the text byte-identical", () => {
+    expect(changedScheduleText("Rare 3", ["Lan"], ["T"], { moved: [] })).toBe(changedScheduleText("Rare 3", ["Lan"], ["T"]));
+  });
+
+  it("a moved-only change does not fall back to the generic line", () => {
+    expect(changedScheduleText("Rare 3", [], [], { moved: ["Mo"] })).not.toContain("One of your matchups changed.");
+  });
+
   it("adds the best-N line when the season counts best results", () => {
     const text = changedScheduleText("Rare 3", ["Lan"], [], { countBest: 3 });
     expect(text).toContain("Everything else on your schedule stays as it was. From now on only your best 3 results count toward the standings");
