@@ -40,7 +40,6 @@ import { uncountedTag, type UncountedEntry } from "@/lib/uncounted-core";
 import {
   addDivisionMemberByDiscordId,
   deleteShootout,
-  dropDivisionMember,
   reactivateDivisionMember,
   recordShootout,
   removeDivisionMember,
@@ -936,28 +935,13 @@ function AdminSection({
                         <Button type="submit" variant="secondary" size="sm">Reactivate</Button>
                       </form>
                     ) : (
-                      <form action={dropDivisionMember} style={{ display: "flex", gap: 4 }}>
-                        <input type="hidden" name="divisionId" value={division.id} />
-                        <input type="hidden" name="playerId" value={m.playerId} />
-                        <ConfirmButton
-                          name="refill"
-                          value="yes"
-                          variant="secondary"
-                          style={{ fontSize: 12 }}
-                          message={`Drop ${m.player.displayName} and refill their opponents? Their unplayed matches are removed, replacements are drawn where possible, and the whole division is told.`}
-                        >
-                          Drop and refill
-                        </ConfirmButton>
-                        <ConfirmButton
-                          name="refill"
-                          value="no"
-                          variant="secondary"
-                          style={{ fontSize: 12 }}
-                          message={`Drop ${m.player.displayName} without new matches? Their unplayed matches are removed, their opponents play one fewer, and the whole division is told.`}
-                        >
-                          Drop, no new matches
-                        </ConfirmButton>
-                      </form>
+                      <Link
+                        href={`/admin/divisions/${division.id}/drop/${m.playerId}`}
+                        className="link-action"
+                        style={{ color: "var(--accent-2-text)", fontSize: 13 }}
+                      >
+                        Drop...
+                      </Link>
                     )}
                     <form action={removeDivisionMember}>
                       <input type="hidden" name="divisionId" value={division.id} />

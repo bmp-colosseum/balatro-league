@@ -29,7 +29,7 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { CANONICAL_DECKS, CANONICAL_STAKES } from "@/lib/balatro-info";
 import { reportFromProfileAction } from "@/app/profile/[id]/actions";
 import { resetToDiscordNameAction, setCustomNameAction, setShowUsernameAction } from "@/app/me/actions";
-import { dropPlayer, reinstatePlayer, movePlayer, setPlayerDiscordId } from "@/app/admin/players/actions";
+import { reinstatePlayer, movePlayer, setPlayerDiscordId } from "@/app/admin/players/actions";
 import { TimezoneSetting } from "@/components/TimezoneSetting";
 import { NextSeasonCard } from "@/components/NextSeasonCard";
 import { SeasonWindow } from "@/components/SeasonWindow";
@@ -505,11 +505,13 @@ export async function ProfileView({
                       &quot;Refill&quot; draws replacement matchups for their opponents where possible, never more than the usual slate; under best-N scoring the whole division is told only their best N-1 results count now.
                       &quot;No new matches&quot; leaves those opponents one match short instead.
                     </p>
-                    <form action={dropPlayer} style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                      <input type="hidden" name="playerId" value={profile.player.id} />
-                      <ConfirmButton name="refill" value="no" message={`Drop ${profile.player.displayName} from ${activeSeasonEntry.divisionName} without new matches? Their unplayed matches are removed and their opponents are told. You can reinstate them after.`} variant="secondary" style={{ fontSize: 12 }}>Drop, no new matches</ConfirmButton>
-                      <ConfirmButton name="refill" value="yes" message={`Drop ${profile.player.displayName} from ${activeSeasonEntry.divisionName} and refill their opponents? Their unplayed matches are removed, replacements are drawn where possible, and everyone affected is told.`} variant="secondary" style={{ fontSize: 12 }}>Drop and refill opponents</ConfirmButton>
-                    </form>
+                    <Link
+                      href={`/admin/divisions/${activeSeasonEntry.divisionId}/drop/${profile.player.id}`}
+                      className="link-action"
+                      style={{ color: "var(--accent-2-text)", fontSize: 13 }}
+                    >
+                      Drop...
+                    </Link>
                   </>
                 ) : (
                   <>
