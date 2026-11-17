@@ -126,7 +126,9 @@ function dropOptionView(
     });
     const added = o.createPairs.map(([a, b]) => `${vs(nameOf(names, a), nameOf(names, b))} is added`);
     lines.push(...sortedLines(moved), ...sortedLines(added));
-    if (moved.length === 0 && added.length === 0) lines.push("No new matches are needed.");
+    if (moved.length === 0 && added.length === 0) {
+      lines.push(o.everyoneWhole ? "No new matches are needed." : "No new match fits.");
+    }
     if (inSessionCount > 0) {
       lines.push(
         `${inSessionCount} ${plural(inSessionCount, "match", "matches")} in play right now ${plural(inSessionCount, "is", "are")} left alone.`,

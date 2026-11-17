@@ -155,7 +155,7 @@ describe("buildDropPreviewView", () => {
     ]);
     expect(v.refill.lines).toEqual([
       "2 unplayed matches of Lee are removed.",
-      "No new matches are needed.",
+      "No new match fits.",
       "Bob ends 1 match short.",
       "Cy ends 1 match short.",
     ]);
