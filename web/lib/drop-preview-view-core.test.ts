@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import fc from "fast-check";
 import type { DropPreview, OptionOutcome } from "./drop-preview-core";
-import { buildDropPreviewView, countBestAfterDrop, type DropOptionKey } from "./drop-preview-view-core";
+import { buildDropPreviewView, countBestAfterDrop, type DropOptionKey, type DropPreviewContext } from "./drop-preview-view-core";
 
 const names = new Map<string, string>([
   ["a", "Ann"],
@@ -44,6 +44,19 @@ function preview(p: Partial<DropPreview> = {}): DropPreview {
   };
 }
 
+const okCtx: DropPreviewContext = { seasonActive: true, scheduleLocked: true, inSessionCount: 0 };
+
+function build(
+  p: DropPreview,
+  n: ReadonlyMap<string, string>,
+  m: ReadonlyArray<{ id: string; playerAId: string; playerBId: string }>,
+  leaver: string,
+  countBest: number | null,
+  ctx: DropPreviewContext = okCtx,
+): ReturnType<typeof buildDropPreviewView> {
+  return buildDropPreviewView(p, n, m, leaver, countBest, ctx);
+}
+
 function recommendedKeys(v: ReturnType<typeof buildDropPreviewView>): DropOptionKey[] {
   return [v.replace, v.refill, v.repair, v.noNew].filter((o) => o.recommended).map((o) => o.key);
 }
@@ -66,7 +79,7 @@ describe("countBestAfterDrop", () => {
 
 describe("buildDropPreviewView", () => {
   test("nothing played: replace is allowed and recommended", () => {
-    const v = buildDropPreviewView(
+    const v = build(
       preview({ replace: { allowed: true, blockingMatchIds: [] }, leaverPlayed: 0 }),
       names,
       matches,
@@ -82,7 +95,7 @@ describe("buildDropPreviewView", () => {
     [["r1"], "Blocked: 1 result already recorded for Lee."],
     [["r1", "r2"], "Blocked: 2 results already recorded for Lee."],
   ])("replace blocked by %j", (blocking, line) => {
-    const v = buildDropPreviewView(
+    const v = build(
       preview({ replace: { allowed: false, blockingMatchIds: blocking }, leaverPlayed: blocking.length }),
       names,
       matches,
@@ -95,7 +108,7 @@ describe("buildDropPreviewView", () => {
   });
 
   test("plain refill keeps everyone whole; repair hidden as unavailable", () => {
-    const v = buildDropPreviewView(
+    const v = build(
       preview({ refill: outcome({ createPairs: [["c", "b"]] }) }),
       names,
       matches,
@@ -114,7 +127,7 @@ describe("buildDropPreviewView", () => {
   });
 
   test("re-pair needed: moved matches listed, summary counts them", () => {
-    const v = buildDropPreviewView(
+    const v = build(
       preview({
         refill: outcome({ short: [{ playerId: "c", missing: 1 }, { playerId: "b", missing: 1 }] }),
         repair: { ...outcome({ movedIds: ["m2", "m1"], createPairs: [["c", "d"], ["a", "b"]] }), exact: true },
@@ -149,7 +162,7 @@ describe("buildDropPreviewView", () => {
   });
 
   test("single moved match is singular", () => {
-    const v = buildDropPreviewView(
+    const v = build(
       preview({
         refill: outcome({ short: [{ playerId: "c", missing: 1 }, { playerId: "b", missing: 1 }] }),
         repair: { ...outcome({ movedIds: ["m1"] }), exact: true },
@@ -164,7 +177,7 @@ describe("buildDropPreviewView", () => {
   });
 
   test("no option keeps everyone whole: fewest missing is recommended", () => {
-    const v = buildDropPreviewView(
+    const v = build(
       preview({
         refill: outcome({ short: [{ playerId: "c", missing: 1 }] }),
         noNew: outcome({ short: [{ playerId: "c", missing: 1 }, { playerId: "b", missing: 1 }] }),
@@ -179,7 +192,7 @@ describe("buildDropPreviewView", () => {
   });
 
   test("repair that is available but not whole wins on fewer missing games", () => {
-    const v = buildDropPreviewView(
+    const v = build(
       preview({
         refill: outcome({ short: [{ playerId: "c", missing: 1 }, { playerId: "b", missing: 1 }] }),
         repair: { ...outcome({ movedIds: ["m1"], short: [{ playerId: "c", missing: 1 }] }), exact: true },
@@ -197,13 +210,13 @@ describe("buildDropPreviewView", () => {
 
   test("tie between refill and noNew goes to refill", () => {
     const short = [{ playerId: "c", missing: 2 }];
-    const v = buildDropPreviewView(preview({ refill: outcome({ short }), noNew: outcome({ short }) }), names, matches, "Lee", null);
+    const v = build(preview({ refill: outcome({ short }), noNew: outcome({ short }) }), names, matches, "Lee", null);
     expect(recommendedKeys(v)).toEqual(["refill"]);
     expect(v.summary).toBe("No option keeps everyone whole: 1 player ends short by 2 matches in total.");
   });
 
   test("clean regenerate says the whole division is redrawn", () => {
-    const v = buildDropPreviewView(
+    const v = build(
       preview({ cleanRegenerate: true, refill: outcome(), repair: { ...outcome(), exact: true } }),
       names,
       matches,
@@ -219,7 +232,7 @@ describe("buildDropPreviewView", () => {
 
   test("clean regenerate with odd parity leaves one player short without a name", () => {
     const odd = outcome({ short: [], everyoneWhole: false });
-    const v = buildDropPreviewView(
+    const v = build(
       preview({ cleanRegenerate: true, refill: odd, repair: { ...odd, exact: true }, noNew: odd }),
       names,
       matches,
@@ -232,7 +245,7 @@ describe("buildDropPreviewView", () => {
   });
 
   test("unknown ids render as a player", () => {
-    const v = buildDropPreviewView(
+    const v = build(
       preview({
         refill: outcome({ createPairs: [["zz", "c"]], short: [{ playerId: "qq", missing: 1 }] }),
       }),
@@ -243,7 +256,7 @@ describe("buildDropPreviewView", () => {
     );
     expect(v.refill.lines).toContain("Cy vs a player is added");
     expect(v.refill.shortNames).toEqual([{ name: "a player", missing: 1 }]);
-    const moved = buildDropPreviewView(
+    const moved = build(
       preview({
         refill: outcome({ short: [{ playerId: "b", missing: 1 }] }),
         repair: { ...outcome({ movedIds: ["m3", "gone"] }), exact: true },
@@ -259,7 +272,7 @@ describe("buildDropPreviewView", () => {
   });
 
   test("leaver with no unplayed matches", () => {
-    const v = buildDropPreviewView(preview({ noNew: outcome({ voidedIds: [] }) }), names, matches, "Lee", null);
+    const v = build(preview({ noNew: outcome({ voidedIds: [] }) }), names, matches, "Lee", null);
     expect(v.noNew.lines).toEqual(["Lee has no unplayed matches to remove.", "No new matches are drawn.", "Everyone keeps a full schedule."]);
     expect(v.noNew.title).toBe("Drop with no new matches");
   });
@@ -270,11 +283,11 @@ describe("buildDropPreviewView", () => {
     [1, "Best-N scoring: after this drop each player's best 1 result count."],
     [3, "Best-N scoring: after this drop each player's best 3 results count."],
   ])("countBestLine for %s", (countBest, line) => {
-    expect(buildDropPreviewView(preview(), names, matches, "Lee", countBest).countBestLine).toBe(line);
+    expect(build(preview(), names, matches, "Lee", countBest).countBestLine).toBe(line);
   });
 
   test("option order and titles", () => {
-    const v = buildDropPreviewView(preview(), names, matches, "Lee", null);
+    const v = build(preview(), names, matches, "Lee", null);
     expect(Object.keys(v)).toEqual(["replace", "refill", "repair", "noNew", "summary", "countBestLine"]);
     expect([v.replace.title, v.refill.title, v.repair.title, v.noNew.title]).toEqual([
       "Replace",
@@ -282,6 +295,94 @@ describe("buildDropPreviewView", () => {
       "Drop and re-pair",
       "Drop with no new matches",
     ]);
+  });
+
+  test("replace recommended while refill is not whole: summary follows the recommendation", () => {
+    const odd = outcome({ short: [], everyoneWhole: false });
+    const v = build(
+      preview({
+        replace: { allowed: true, blockingMatchIds: [] },
+        leaverPlayed: 0,
+        cleanRegenerate: true,
+        refill: odd,
+        repair: { ...odd, exact: true },
+        noNew: odd,
+      }),
+      names,
+      matches,
+      "Lee",
+      null,
+    );
+    expect(recommendedKeys(v)).toEqual(["replace"]);
+    expect(v.summary).toBe("Everyone keeps a full schedule if a new player replaces Lee.");
+  });
+
+  test("replace recommended while refill is whole: summary names the replacement, not a refill", () => {
+    const v = build(
+      preview({ replace: { allowed: true, blockingMatchIds: [] }, leaverPlayed: 0 }),
+      names,
+      matches,
+      "Lee",
+      null,
+    );
+    expect(v.summary).toBe("Everyone keeps a full schedule if a new player replaces Lee.");
+  });
+
+  test("replace is blocked outside the active season and never recommended", () => {
+    const v = build(
+      preview({ replace: { allowed: true, blockingMatchIds: [] }, leaverPlayed: 0 }),
+      names,
+      matches,
+      "Lee",
+      null,
+      { ...okCtx, seasonActive: false },
+    );
+    expect(v.replace.available).toBe(false);
+    expect(v.replace.lines).toEqual(["Blocked: replace only works in the active season."]);
+    expect(recommendedKeys(v)).toEqual(["refill"]);
+    expect(v.summary).toBe("Everyone keeps a full schedule with a plain refill.");
+  });
+
+  test("unlocked division: only a plain drop is offered and recommended", () => {
+    const v = build(
+      preview({ replace: { allowed: true, blockingMatchIds: [] }, leaverPlayed: 0, repairHelps: true }),
+      names,
+      matches,
+      "Lee",
+      null,
+      { ...okCtx, scheduleLocked: false },
+    );
+    const reason = "No schedule is locked for this division yet, so there are no matches to refill.";
+    expect(v.refill.available).toBe(false);
+    expect(v.refill.lines).toEqual([reason]);
+    expect(v.repair.available).toBe(false);
+    expect(v.repair.lines).toEqual([reason]);
+    expect(v.noNew.available).toBe(true);
+    expect(recommendedKeys(v)).toEqual(["noNew"]);
+    expect(v.summary).toBe("No schedule is locked for this division yet, so dropping Lee only takes them out of the division.");
+  });
+
+  test.each([
+    [0, false],
+    [1, true],
+    [3, true],
+  ])("matches in play (%i) line on refill and repair only", (count, shown) => {
+    const v = build(
+      preview({
+        refill: outcome({ short: [{ playerId: "c", missing: 1 }] }),
+        repair: { ...outcome({ movedIds: ["m1"] }), exact: true },
+        repairHelps: true,
+      }),
+      names,
+      matches,
+      "Lee",
+      null,
+      { ...okCtx, inSessionCount: count },
+    );
+    const line = count === 1 ? "1 match in play right now is left alone." : `${count} matches in play right now are left alone.`;
+    expect(v.refill.lines.includes(line)).toBe(shown);
+    expect(v.repair.lines.includes(line)).toBe(shown);
+    expect(v.noNew.lines.some((l) => l.includes("in play right now"))).toBe(false);
   });
 
   test("property: exactly one option is recommended and it is available", () => {
@@ -301,13 +402,14 @@ describe("buildDropPreviewView", () => {
         fc.nat({ max: 3 }),
         fc.boolean(),
         fc.boolean(),
+        fc.record({ seasonActive: fc.boolean(), scheduleLocked: fc.boolean(), inSessionCount: fc.nat({ max: 3 }) }),
         outcomeArb,
         outcomeArb,
         outcomeArb,
-        (allowed, played, helps, clean, r, p, n) => {
+        (allowed, played, helps, clean, ctx, r, p, n) => {
           const mk = (o: { short: { playerId: string; missing: number }[]; parityOdd: boolean; movedIds: string[] }): OptionOutcome =>
             outcome({ short: o.short, movedIds: o.movedIds, everyoneWhole: o.short.length === 0 && !o.parityOdd });
-          const v = buildDropPreviewView(
+          const v = build(
             preview({
               replace: { allowed, blockingMatchIds: allowed ? [] : ["x"] },
               leaverPlayed: played,
@@ -321,10 +423,15 @@ describe("buildDropPreviewView", () => {
             matches,
             "Lee",
             null,
+            ctx,
           );
           const rec = [v.replace, v.refill, v.repair, v.noNew].filter((o) => o.recommended);
           expect(rec).toHaveLength(1);
           expect(rec[0]?.available).toBe(true);
+          // The summary never contradicts the marked card.
+          if (v.summary.startsWith("No option keeps everyone whole")) expect(rec[0]?.everyoneWhole).toBe(false);
+          if (!ctx.seasonActive) expect(v.replace.recommended).toBe(false);
+          if (!ctx.scheduleLocked) expect(v.noNew.recommended).toBe(true);
         },
       ),
     );

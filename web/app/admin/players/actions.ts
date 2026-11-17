@@ -6,9 +6,6 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin";
-import { actorFromAdminUser } from "@/lib/audit";
-import { dropPlayerFromDivision, describeDrop } from "@/lib/drop-player";
-import { parseDropMode, formString } from "@/lib/drop-mode-core";
 import { reinstateDroppedPlayer } from "@/lib/reinstate-player";
 import { enqueueMmrSnapshot, enqueueWelcomeRefresh, enqueueStandingsRefresh } from "@/lib/queue";
 import { placePlayerInDivision } from "@/lib/division-membership";
@@ -166,34 +163,6 @@ export async function movePlayer(formData: FormData) {
   }
   revalidatePath("/admin/players");
   revalidatePath(`/profile/${playerId}`);
-}
-
-export async function dropPlayer(formData: FormData) {
-  const { user } = await requireAdmin();
-  const playerId = String(formData.get("playerId") ?? "");
-  const season = await prisma.season.findFirst({ where: { isActive: true } });
-  if (!season || !playerId) return;
-  // `mode` (refill|repair|none) wins; legacy forms send only refill=yes|no.
-  const mode = parseDropMode(formString(formData.get("mode")), formString(formData.get("refill")));
-
-  const membership = await prisma.divisionMember.findFirst({
-    where: { playerId, division: { seasonId: season.id }, status: "ACTIVE" },
-  });
-  if (!membership) return;
-
-  const result = await dropPlayerFromDivision({
-    playerId,
-    divisionId: membership.divisionId,
-    seasonId: season.id,
-    mode,
-    actor: actorFromAdminUser(user),
-  });
-  revalidatePath("/admin/players");
-  revalidatePath(`/profile/${playerId}`);
-  revalidatePath(`/divisions/${membership.divisionId}`);
-  if (result.outcome === "dropped") {
-    redirect(`/divisions/${membership.divisionId}?ok=${encodeURIComponent("dropped:" + describeDrop(result))}`);
-  }
 }
 
 export async function reinstatePlayer(formData: FormData) {

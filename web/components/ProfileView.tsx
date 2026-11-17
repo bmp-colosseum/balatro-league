@@ -501,9 +501,7 @@ export async function ProfileView({
                 {activeSeasonEntry.status === "ACTIVE" ? (
                   <>
                     <p className="muted" style={{ fontSize: 12, margin: "0 0 6px" }}>
-                      In <RarityText position={activeSeasonEntry.tierPosition}>{activeSeasonEntry.divisionName}</RarityText>. Drop if they&apos;ve left or gone inactive. Their unplayed matches are removed either way.
-                      &quot;Refill&quot; draws replacement matchups for their opponents where possible, never more than the usual slate; under best-N scoring the whole division is told only their best N-1 results count now.
-                      &quot;No new matches&quot; leaves those opponents one match short instead.
+                      In <RarityText position={activeSeasonEntry.tierPosition}>{activeSeasonEntry.divisionName}</RarityText>. Drop if they&apos;ve left or gone inactive. Drop... shows what each option would do before anything changes.
                     </p>
                     <Link
                       href={`/admin/divisions/${activeSeasonEntry.divisionId}/drop/${profile.player.id}`}

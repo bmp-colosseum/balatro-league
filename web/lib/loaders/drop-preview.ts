@@ -10,6 +10,9 @@ import { prisma } from "@/lib/prisma";
 import { scheduleDegree, type ExistingMatch } from "@/lib/schedule";
 import { getPlacementRules } from "@/lib/placement-rules";
 import { loadAvoidedPairIdPairs } from "@/lib/loaders/avoided-pairs";
+import { isScheduleLocked } from "@/lib/schedule-locked";
+import { IN_SESSION_STATUS, lockInSessionMatches } from "@/lib/repair-lock-core";
+import { loadInSessionPairs } from "@/lib/loaders/in-session-pairs";
 import { previewDrop } from "@/lib/drop-preview-core";
 import { buildDropPreviewView, countBestAfterDrop, type DropPreviewView } from "@/lib/drop-preview-view-core";
 
@@ -29,7 +32,7 @@ export async function loadDropPreview(divisionId: string, playerId: string): Pro
       name: true,
       seasonId: true,
       opponentsPerPlayer: true,
-      season: { select: { scoringMode: true } },
+      season: { select: { scoringMode: true, isActive: true, scheduleLocked: true } },
       members: {
         select: { playerId: true, status: true, player: { select: { displayName: true } } },
       },
@@ -46,7 +49,26 @@ export async function loadDropPreview(divisionId: string, playerId: string): Pro
   if (!leaver) return null;
   const droppedCount = division.members.filter((m) => m.status === "DROPPED").length;
 
-  const [rules, forbidden] = await Promise.all([getPlacementRules(), loadAvoidedPairIdPairs()]);
+  // The drop voids the leaver's PENDING matches before resyncSeasonSchedules
+  // asks "is this season schedule-locked": the flag, or a 0-0 PENDING match
+  // still left in the season. Evaluate it the same way, without the leaver's.
+  const [rules, forbidden, inSession, leftover] = await Promise.all([
+    getPlacementRules(),
+    loadAvoidedPairIdPairs(),
+    loadInSessionPairs(divisionId),
+    prisma.match.findFirst({
+      where: {
+        format: "LEAGUE_BO2",
+        status: "PENDING",
+        gamesWonA: 0,
+        gamesWonB: 0,
+        division: { seasonId: division.seasonId },
+        NOT: { divisionId, OR: [{ playerAId: playerId }, { playerBId: playerId }] },
+      },
+      select: { status: true, gamesWonA: true, gamesWonB: true },
+    }),
+  ]);
+  const scheduleLocked = isScheduleLocked(division.season.scheduleLocked, leftover ? [leftover] : []);
 
   const activeMemberIds = active.map((m) => m.playerId);
   const remainingCount = activeMemberIds.length - 1;
@@ -54,7 +76,11 @@ export async function loadDropPreview(divisionId: string, playerId: string): Pro
   const target =
     remainingCount < 2 ? 0 : scheduleDegree(division.opponentsPerPlayer, rules.defaultOpponentsPerPlayer, remainingCount);
 
-  const matches = division.matches as ExistingMatch[];
+  // A match being played right now has no result yet; the repair keeps it fixed
+  // (same call as resyncSeasonSchedules, with the REMAINING members).
+  const remainingIds = activeMemberIds.filter((id) => id !== playerId);
+  const matches = lockInSessionMatches(division.matches as ExistingMatch[], remainingIds, inSession);
+  const inSessionCount = matches.filter((m) => m.status === IN_SESSION_STATUS).length;
   const preview = previewDrop({ leaverId: playerId, activeMemberIds, matches, target, forbidden });
 
   const names = new Map(division.members.map((m) => [m.playerId, m.player.displayName] as const));
@@ -65,7 +91,11 @@ export async function loadDropPreview(divisionId: string, playerId: string): Pro
     activeCount: activeMemberIds.length,
     droppedCount,
   });
-  const view = buildDropPreviewView(preview, names, matches, leaver.player.displayName, countBest);
+  const view = buildDropPreviewView(preview, names, matches, leaver.player.displayName, countBest, {
+    seasonActive: division.season.isActive,
+    scheduleLocked,
+    inSessionCount,
+  });
 
   return {
     divisionId,

@@ -1,10 +1,12 @@
 // Pure view core for the drop-preview admin page (web/app/admin/divisions/
 // [id]/drop/[playerId]). Turns the id-based DropPreview from
 // ./drop-preview-core into display rows: names instead of ids, one plain
-// summary sentence, and exactly one recommended option. Imports only types
-// from ./drop-preview-core -- no prisma, react, server-only, clock or RNG.
+// summary sentence built from the recommended option, and exactly one
+// recommended option. Imports only ./schedule (pure) and types from
+// ./drop-preview-core -- no prisma, react, server-only, clock or RNG.
 
 import type { DropPreview, OptionOutcome } from "./drop-preview-core";
+import { scheduleDegree } from "./schedule";
 
 export type DropOptionKey = "replace" | "refill" | "repair" | "noNew";
 
@@ -28,7 +30,21 @@ export interface DropPreviewView {
   countBestLine: string | null;
 }
 
+// Facts the id-based preview does not carry; the loader gathers them.
+export interface DropPreviewContext {
+  // replaceDivisionPlayer only works in the active season.
+  seasonActive: boolean;
+  // resyncSeasonSchedules is a no-op unless the season has a locked schedule
+  // (flag, or a 0-0 PENDING match left after the leaver's own are voided).
+  scheduleLocked: boolean;
+  // Remaining pairs whose unplayed match is being played right now; the
+  // repair keeps them fixed.
+  inSessionCount: number;
+}
+
 const UNKNOWN = "a player";
+const NOT_ACTIVE_SEASON = "Blocked: replace only works in the active season.";
+const NOT_LOCKED = "No schedule is locked for this division yet, so there are no matches to refill.";
 
 // Same arithmetic as dropPlayerFromDivision (web/lib/drop-player.ts), evaluated
 // for the roster AFTER this drop: one fewer active, one more dropped. The
@@ -42,8 +58,7 @@ export function countBestAfterDrop(args: {
 }): number | null {
   if (!args.scoringMode.startsWith("best-n")) return null;
   const size = args.activeCount - 1 + (args.droppedCount + 1);
-  const want = args.opponentsPerPlayer ?? args.defaultOpponentsPerPlayer;
-  const scheduled = Math.max(0, Math.min(want, size - 1));
+  const scheduled = scheduleDegree(args.opponentsPerPlayer, args.defaultOpponentsPerPlayer, size);
   return Math.max(0, scheduled - (args.droppedCount + 1));
 }
 
@@ -90,6 +105,7 @@ function dropOptionView(
   matchById: ReadonlyMap<string, { playerAId: string; playerBId: string }>,
   leaverName: string,
   cleanRegenerate: boolean,
+  inSessionCount: number,
 ): DropOptionView {
   const shortNames = shortNamesOf(o, names);
   const lines: string[] = [];
@@ -111,13 +127,19 @@ function dropOptionView(
     const added = o.createPairs.map(([a, b]) => `${vs(nameOf(names, a), nameOf(names, b))} is added`);
     lines.push(...sortedLines(moved), ...sortedLines(added));
     if (moved.length === 0 && added.length === 0) lines.push("No new matches are needed.");
+    if (inSessionCount > 0) {
+      lines.push(
+        `${inSessionCount} ${plural(inSessionCount, "match", "matches")} in play right now ${plural(inSessionCount, "is", "are")} left alone.`,
+      );
+    }
   }
   lines.push(...shortLine(o, shortNames));
   return { key, title, available, recommended: false, lines, shortNames, everyoneWhole: o.everyoneWhole };
 }
 
-function pickRecommended(preview: DropPreview, repairAvailable: boolean): DropOptionKey {
-  if (preview.replace.allowed && preview.leaverPlayed === 0) return "replace";
+function pickRecommended(preview: DropPreview, replaceAvailable: boolean, repairAvailable: boolean, locked: boolean): DropOptionKey {
+  if (!locked) return "noNew";
+  if (replaceAvailable && preview.leaverPlayed === 0) return "replace";
   if (preview.refill.everyoneWhole) return "refill";
   if (repairAvailable && preview.repair.everyoneWhole) return "repair";
   const candidates: { key: DropOptionKey; missing: number }[] = [{ key: "refill", missing: missingOf(preview.refill) }];
@@ -128,15 +150,19 @@ function pickRecommended(preview: DropPreview, repairAvailable: boolean): DropOp
   return best.key;
 }
 
-function buildSummary(preview: DropPreview, repairAvailable: boolean): string {
-  if (preview.refill.everyoneWhole) return "Everyone keeps a full schedule with a plain refill.";
-  if (repairAvailable && preview.repair.everyoneWhole) {
+// Built from the recommended option so it never contradicts the marked card.
+function buildSummary(preview: DropPreview, recommended: DropOptionKey, leaverName: string, locked: boolean): string {
+  if (!locked) {
+    return `No schedule is locked for this division yet, so dropping ${leaverName} only takes them out of the division.`;
+  }
+  if (recommended === "replace") return `Everyone keeps a full schedule if a new player replaces ${leaverName}.`;
+  if (recommended === "refill" && preview.refill.everyoneWhole) return "Everyone keeps a full schedule with a plain refill.";
+  if (recommended === "repair" && preview.repair.everyoneWhole) {
     const n = preview.repair.movedIds.length;
     return `Everyone keeps a full schedule only if ${n} unplayed ${plural(n, "match is", "matches are")} moved.`;
   }
-  const best = [preview.refill, ...(repairAvailable ? [preview.repair] : []), preview.noNew].reduce((a, b) =>
-    missingOf(b) < missingOf(a) ? b : a,
-  );
+  if (recommended === "noNew" && preview.noNew.everyoneWhole) return "Everyone keeps a full schedule without any new matches.";
+  const best = recommended === "repair" ? preview.repair : recommended === "noNew" ? preview.noNew : preview.refill;
   const players = Math.max(1, best.short.length);
   const total = missingOf(best);
   const who = `${players} ${plural(players, "player ends", "players end")}`;
@@ -150,36 +176,47 @@ export function buildDropPreviewView(
   matches: ReadonlyArray<{ id: string; playerAId: string; playerBId: string }>,
   leaverName: string,
   countBest: number | null,
+  ctx: DropPreviewContext,
 ): DropPreviewView {
   const matchById = new Map(matches.map((m) => [m.id, m] as const));
-  const repairAvailable = preview.repairHelps;
-  const recommended = pickRecommended(preview, repairAvailable);
+  const locked = ctx.scheduleLocked;
+  const replaceAvailable = ctx.seasonActive && preview.replace.allowed;
+  const repairAvailable = locked && preview.repairHelps;
+  const recommended = pickRecommended(preview, replaceAvailable, repairAvailable, locked);
 
   const blocked = preview.replace.blockingMatchIds.length;
   const replace: DropOptionView = {
     key: "replace",
     title: "Replace",
-    available: preview.replace.allowed,
+    available: replaceAvailable,
     recommended: false,
-    lines: preview.replace.allowed
-      ? [`Allowed: no results are recorded for ${leaverName}, so a new player can take their schedule as it is.`]
-      : [`Blocked: ${blocked} ${plural(blocked, "result", "results")} already recorded for ${leaverName}.`],
+    lines: !ctx.seasonActive
+      ? [NOT_ACTIVE_SEASON]
+      : preview.replace.allowed
+        ? [`Allowed: no results are recorded for ${leaverName}, so a new player can take their schedule as it is.`]
+        : [`Blocked: ${blocked} ${plural(blocked, "result", "results")} already recorded for ${leaverName}.`],
     shortNames: [],
-    everyoneWhole: preview.replace.allowed,
+    everyoneWhole: replaceAvailable,
   };
 
   const clean = preview.cleanRegenerate;
-  const refill = dropOptionView("refill", "Drop and refill", true, preview.refill, names, matchById, leaverName, clean);
-  const repair = dropOptionView("repair", "Drop and re-pair", repairAvailable, preview.repair, names, matchById, leaverName, clean);
-  if (!repairAvailable) repair.lines = ["Re-pairing would not do better than a plain refill."];
-  const noNew = dropOptionView("noNew", "Drop with no new matches", true, preview.noNew, names, matchById, leaverName, clean);
+  const n = ctx.inSessionCount;
+  const refill = dropOptionView("refill", "Drop and refill", locked, preview.refill, names, matchById, leaverName, clean, n);
+  const repair = dropOptionView("repair", "Drop and re-pair", repairAvailable, preview.repair, names, matchById, leaverName, clean, n);
+  const noNew = dropOptionView("noNew", "Drop with no new matches", true, preview.noNew, names, matchById, leaverName, clean, n);
+  if (!locked) {
+    refill.lines = [NOT_LOCKED];
+    repair.lines = [NOT_LOCKED];
+  } else if (!repairAvailable) {
+    repair.lines = ["Re-pairing would not do better than a plain refill."];
+  }
 
   const view: DropPreviewView = {
     replace,
     refill,
     repair,
     noNew,
-    summary: buildSummary(preview, repairAvailable),
+    summary: buildSummary(preview, recommended, leaverName, locked),
     countBestLine:
       countBest === null
         ? null

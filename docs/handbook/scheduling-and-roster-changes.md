@@ -73,8 +73,11 @@ DMs whoever's opponents changed. Existing results are never touched.
 
 ## Dropping a player
 
-Two buttons, on `/divisions/{id}` and on `/profile/{id}`: "Drop and refill"
-and "Drop, no new matches". `dropPlayerFromDivision` (`web/lib/drop-player.ts`):
+A "Drop..." link on `/divisions/{id}` and on `/profile/{id}` opens the drop
+preview at `/admin/divisions/{id}/drop/{playerId}`, which shows what refill,
+re-pair and no-new-matches would each do before anything is written. Each
+button there runs `dropPlayerFromDivision` (`web/lib/drop-player.ts`) in that
+mode:
 
 1. Membership becomes DROPPED with `droppedAt` and a reason.
 2. Unplayed PENDING matches against the leaver are deleted. Played results

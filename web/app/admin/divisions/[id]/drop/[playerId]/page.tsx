@@ -116,7 +116,8 @@ export default async function DropPreviewPage({
         <p style={{ marginTop: 8 }}>{view.summary}</p>
         {view.countBestLine && <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>{view.countBestLine}</p>}
         <p className="muted" style={{ fontSize: 13 }}>
-          Nothing has been changed yet. Pick an option below to drop the player.
+          Nothing has been changed yet. Pick an option below to drop the player. The plan is worked
+          out again when you press, so a result reported meanwhile can change it.
         </p>
 
         {options.map((option) => (
