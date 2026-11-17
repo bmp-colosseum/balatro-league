@@ -323,60 +323,104 @@ describe("planDivisionRepair details", () => {
     expect(plan.moveIds).toEqual([]);
   });
 
-  test("production-sized division (10 players, target 6) stays exact and cheap", () => {
-    const ids = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"];
-    const matches: ExistingMatch[] = [];
-    let n = 0;
-    for (let i = 0; i < ids.length; i++) {
-      for (let off = 1; off <= 3; off++) {
-        const j = (i + off) % ids.length;
-        const a = ids[i] as string;
-        const b = ids[j] as string;
-        n++;
-        matches.push(n % 4 === 0 ? played(`m${n}`, a, b) : unplayed(`m${n}`, a, b));
-      }
+  // Regression (review finding 1): d starts above cap (4 > 3). The planner once
+  // deleted b-d and then drew a brand-new d-a, leaving d at 4 with a new opponent.
+  // Anyone handed a new opponent must now end at or below cap.
+  test("a member already above cap is never handed a new opponent", () => {
+    const matches = [
+      unplayed("m-ac", "a", "c"),
+      unplayed("m-bc", "b", "c"),
+      unplayed("m-bd", "b", "d"),
+      unplayed("m-bf", "b", "f"),
+      unplayed("m-ce", "c", "e"),
+      unplayed("m-de", "d", "e"),
+      unplayed("m-df", "d", "f"),
+      unplayed("m-ef", "e", "f"),
+      played("m-cd", "c", "d"),
+      played("m-cf", "c", "f"),
+    ];
+    const ids = ["a", "b", "c", "d", "e", "f"];
+    const plan = planDivisionRepair(ids, matches, 3);
+    const removed = new Set([...plan.pruneIds, ...plan.moveIds]);
+    const { deg } = degreesAfter(ids, matches, removed, plan.createPairs);
+    for (const [a, b] of plan.createPairs) {
+      expect(deg.get(a) ?? 0).toBeLessThanOrEqual(3);
+      expect(deg.get(b) ?? 0).toBeLessThanOrEqual(3);
     }
-    const plan = planDivisionRepair(ids, matches, 6);
-    const resync = planDivisionResync(ids, matches, 6);
-    expect(plan.exact).toBe(true);
-    // never worse than add-only
-    const deg = new Map<string, number>(ids.map((i) => [i, 0]));
-    const seen = new Set<string>();
-    for (const m of matches) {
-      seen.add(key(m.playerAId, m.playerBId));
-      deg.set(m.playerAId, (deg.get(m.playerAId) ?? 0) + 1);
-      deg.set(m.playerBId, (deg.get(m.playerBId) ?? 0) + 1);
-    }
-    for (const [a, b] of resync.createPairs) {
-      deg.set(a, (deg.get(a) ?? 0) + 1);
-      deg.set(b, (deg.get(b) ?? 0) + 1);
-    }
-    let resyncMissing = 0;
-    for (const d of deg.values()) resyncMissing += Math.max(0, 6 - d);
-    expect(plan.short.reduce((s, x) => s + x.missing, 0)).toBeLessThanOrEqual(resyncMissing);
+    const ref = bruteForce({ ids, leaver: "none", matches, target: 3, forbidden: [] });
+    expect(plan.short.reduce((s, x) => s + x.missing, 0)).toBe(ref.missing);
+    expect(plan.moveIds.length).toBe(ref.moves);
   });
 
-  test("a division too big to search exactly still returns a valid plan quickly", () => {
-    const ids = Array.from({ length: 22 }, (_, i) => `q${String(i).padStart(2, "0")}`);
-    const matches: ExistingMatch[] = [];
-    let n = 0;
-    for (let i = 0; i < ids.length; i++) {
-      for (let off = 1; off <= 5; off++) {
-        const j = (i + off) % ids.length;
-        n++;
-        matches.push(n % 3 === 0 ? played(`m${n}`, ids[i] as string, ids[j] as string) : unplayed(`m${n}`, ids[i] as string, ids[j] as string));
-      }
+  // 11 players at target 6, one dropped, ~40% of the matches played. Many of
+  // these leave people short after add-only, so the search really runs. The
+  // search is exact for most seeds; where it hits the node budget it still
+  // returns the best plan found, which is never worse than add-only.
+  test("10 survivors at target 6: never worse than add-only, usually exact, and fast", () => {
+    let improved = 0;
+    let exactCount = 0;
+    let slowest = 0;
+    const seeds = Array.from({ length: 40 }, (_, i) => i + 1);
+    for (const seed of seeds) {
+      const { ids, matches } = seededDivision(seed, 11, 6);
+      const remaining = ids.slice(1);
+      const t0 = performance.now();
+      const plan = planDivisionRepair(remaining, matches, 6);
+      slowest = Math.max(slowest, performance.now() - t0);
+      const addOnly = addOnlyMissing(remaining, matches, 6);
+      const planMissing = plan.short.reduce((s, x) => s + x.missing, 0);
+      expect(planMissing).toBeLessThanOrEqual(addOnly);
+      if (planMissing < addOnly) improved++;
+      if (plan.exact) exactCount++;
     }
-    // Drop q00 from the roster and ask for a larger target than the graph holds.
-    const plan = planDivisionRepair(ids.slice(1), matches, 11);
-    const resync = planDivisionResync(ids.slice(1), matches, 11);
-    expect(typeof plan.exact).toBe("boolean");
-    if (!plan.exact) {
-      expect(plan.moveIds).toEqual([]);
-      expect(plan.createPairs).toEqual([...resync.createPairs].sort((x, y) => (x[0] === y[0] ? (x[1] < y[1] ? -1 : 1) : x[0] < y[0] ? -1 : 1)));
-    }
+    expect(improved).toBeGreaterThan(0);
+    expect(exactCount).toBeGreaterThan(seeds.length / 2);
+    expect(slowest).toBeLessThan(3000);
+  });
+
+  test("a division too big to search exhaustively is never worse than add-only", () => {
+    const { ids, matches } = seededDivision(7, 23, 11);
+    const remaining = ids.slice(1);
+    const plan = planDivisionRepair(remaining, matches, 11);
+    const planMissing = plan.short.reduce((s, x) => s + x.missing, 0);
+    expect(planMissing).toBeLessThanOrEqual(addOnlyMissing(remaining, matches, 11));
   });
 });
+
+function lcg(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function seededDivision(seed: number, size: number, target: number): { ids: string[]; matches: ExistingMatch[] } {
+  const rnd = lcg(seed);
+  const ids = Array.from({ length: size }, (_, i) => `p${String(i).padStart(2, "0")}`);
+  const pairs: Pair[] = [];
+  for (let i = 0; i < size; i++) for (let j = i + 1; j < size; j++) pairs.push([ids[i] as string, ids[j] as string]);
+  const shuffled = pairs.map((p) => ({ p, r: rnd() })).sort((x, y) => x.r - y.r);
+  const deg = new Map<string, number>(ids.map((id) => [id, 0]));
+  const matches: ExistingMatch[] = [];
+  for (const { p } of shuffled) {
+    if ((deg.get(p[0]) ?? 0) >= target || (deg.get(p[1]) ?? 0) >= target) continue;
+    deg.set(p[0], (deg.get(p[0]) ?? 0) + 1);
+    deg.set(p[1], (deg.get(p[1]) ?? 0) + 1);
+    const id = `m${matches.length}`;
+    matches.push(rnd() < 0.4 ? played(id, p[0], p[1]) : unplayed(id, p[0], p[1]));
+  }
+  return { ids, matches };
+}
+
+function addOnlyMissing(remaining: string[], matches: ExistingMatch[], target: number): number {
+  const resync = planDivisionResync(remaining, matches, target);
+  const cap = Math.min(target, remaining.length - 1);
+  const { deg } = degreesAfter(remaining, matches, new Set(resync.pruneIds), resync.createPairs);
+  let missing = 0;
+  for (const id of remaining) missing += Math.max(0, cap - (deg.get(id) ?? 0));
+  return missing;
+}
 
 // ---------------------------------------------------------------------------
 // Property tests
@@ -387,6 +431,7 @@ interface Division {
   leaver: string;
   matches: ExistingMatch[];
   target: number;
+  forbidden: Pair[]; // avoided pairs, in arbitrary order, possibly self-pairs
 }
 
 // Random valid simple graph: edges added in a random order while both endpoints
@@ -398,12 +443,13 @@ const divisionArb = (minPlayers: number, maxPlayers: number): fc.Arbitrary<Divis
       n: fc.integer({ min: minPlayers, max: maxPlayers }),
       target: fc.integer({ min: 2, max: 5 }),
       leaverPick: fc.nat(),
+      forbidPicks: fc.array(fc.tuple(fc.nat(), fc.nat()), { maxLength: 4 }),
       edges: fc.array(
-        fc.record({ order: fc.integer({ min: 0, max: 10_000 }), take: fc.boolean(), kind: fc.integer({ min: 0, max: 5 }) }),
+        fc.record({ order: fc.integer({ min: 0, max: 10_000 }), take: fc.boolean(), kind: fc.integer({ min: 0, max: 6 }) }),
         { minLength: 45, maxLength: 45 },
       ),
     })
-    .map(({ n, target, leaverPick, edges }) => {
+    .map(({ n, target, leaverPick, forbidPicks, edges }) => {
       const ids = Array.from({ length: n }, (_, i) => `p${i}`);
       const pairs: Pair[] = [];
       for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) pairs.push([ids[i] as string, ids[j] as string]);
@@ -421,9 +467,11 @@ const divisionArb = (minPlayers: number, maxPlayers: number): fc.Arbitrary<Divis
         if (e.kind === 0) matches.push({ id, playerAId: p[0], playerBId: p[1], status: "CONFIRMED", gamesWonA: 2, gamesWonB: 0 });
         else if (e.kind === 1) matches.push({ id, playerAId: p[0], playerBId: p[1], status: "CONFIRMED", gamesWonA: 1, gamesWonB: 1 });
         else if (e.kind === 2) matches.push({ id, playerAId: p[0], playerBId: p[1], status: "FORFEIT", gamesWonA: 0, gamesWonB: 0 });
+        else if (e.kind === 3) matches.push({ id, playerAId: p[0], playerBId: p[1], status: "PENDING", gamesWonA: 1, gamesWonB: 0 });
         else matches.push(unplayed(id, p[0], p[1]));
       }
-      return { ids, leaver: ids[leaverPick % n] as string, matches, target };
+      const forbidden = forbidPicks.map(([x, y]): Pair => [ids[x % n] as string, ids[y % n] as string]);
+      return { ids, leaver: ids[leaverPick % n] as string, matches, target, forbidden };
     });
 
 const PROP = { numRuns: 300 };
@@ -461,11 +509,12 @@ describe("previewDrop properties", () => {
   test("every option respects caps, never duplicates or re-plays a pair, and only removes unplayed matches", () => {
     fc.assert(
       fc.property(divisionArb(4, 9), (d) => {
-        const preview = previewDrop({ leaverId: d.leaver, activeMemberIds: d.ids, matches: d.matches, target: d.target });
+        const preview = previewDrop({ leaverId: d.leaver, activeMemberIds: d.ids, matches: d.matches, target: d.target, forbidden: d.forbidden });
         const remaining = d.ids.filter((id) => id !== d.leaver);
         const cap = Math.min(d.target, remaining.length - 1);
         const byId = new Map(d.matches.map((m) => [m.id, m]));
         const playedKeys = new Set(d.matches.filter((m) => !isUnplayedPending(m)).map((m) => key(m.playerAId, m.playerBId)));
+        const forbiddenKeys = new Set(d.forbidden.filter(([a, b]) => a !== b).map(([a, b]) => key(a, b)));
         const base = degreesAfter(remaining, d.matches, new Set(preview.noNew.voidedIds), []).deg;
 
         for (const option of [preview.noNew, preview.refill, preview.repair]) {
@@ -479,6 +528,10 @@ describe("previewDrop properties", () => {
           for (const [a, b] of option.createPairs) {
             expect(a < b).toBe(true);
             expect(playedKeys.has(key(a, b))).toBe(false);
+            expect(forbiddenKeys.has(key(a, b))).toBe(false); // either ordering
+            // nobody is handed a new opponent unless they end at or below cap
+            expect(deg.get(a) ?? 0).toBeLessThanOrEqual(cap);
+            expect(deg.get(b) ?? 0).toBeLessThanOrEqual(cap);
           }
           if (!preview.cleanRegenerate) {
             for (const id of remaining) {
@@ -513,7 +566,7 @@ describe("previewDrop properties", () => {
   test("repair <= refill <= noNew on total missing; repair moves nothing when refill is whole", () => {
     fc.assert(
       fc.property(divisionArb(4, 9), (d) => {
-        const preview = previewDrop({ leaverId: d.leaver, activeMemberIds: d.ids, matches: d.matches, target: d.target });
+        const preview = previewDrop({ leaverId: d.leaver, activeMemberIds: d.ids, matches: d.matches, target: d.target, forbidden: d.forbidden });
         const m = d.ids.length - 1;
         const cap = Math.min(d.target, m - 1);
         const parity = preview.cleanRegenerate ? (m * cap) % 2 : 0;
@@ -536,7 +589,7 @@ describe("previewDrop properties", () => {
   test("deterministic and independent of input ordering", () => {
     fc.assert(
       fc.property(divisionArb(4, 9), (d) => {
-        const input = { leaverId: d.leaver, activeMemberIds: d.ids, matches: d.matches, target: d.target };
+        const input = { leaverId: d.leaver, activeMemberIds: d.ids, matches: d.matches, target: d.target, forbidden: d.forbidden };
         const first = previewDrop(input);
         expect(previewDrop(input)).toEqual(first);
         const shuffled = previewDrop({
@@ -544,6 +597,7 @@ describe("previewDrop properties", () => {
           activeMemberIds: [...d.ids].reverse(),
           matches: [...d.matches].reverse().map((m) => ({ ...m, playerAId: m.playerBId, playerBId: m.playerAId })),
           target: d.target,
+          forbidden: [...d.forbidden].reverse().map(([a, b]): Pair => [b, a]),
         });
         expect(shuffled).toEqual(first);
       }),
@@ -567,6 +621,7 @@ function bruteForce(d: Division): { missing: number; moves: number } {
     const k = key(m.playerAId, m.playerBId);
     if (isUnplayedPending(m) && active.has(m.playerAId) && active.has(m.playerBId) && !playedKeys.has(k)) movableKeys.add(k);
   }
+  const forbiddenKeys = new Set(d.forbidden.filter(([a, b]) => a !== b).map(([a, b]) => key(a, b)));
   const fixedDeg = new Map<string, number>(remaining.map((id) => [id, 0]));
   for (const k of playedKeys) {
     const [a, b] = k.split("|") as [string, string];
@@ -578,7 +633,9 @@ function bruteForce(d: Division): { missing: number; moves: number } {
     for (let j = i + 1; j < remaining.length; j++) {
       const a = remaining[i] as string;
       const b = remaining[j] as string;
-      if (!playedKeys.has(key(a, b))) candidates.push([a, b]);
+      const k = key(a, b);
+      // An existing unplayed pair may be kept even if avoided; a NEW pair may not be drawn.
+      if (!playedKeys.has(k) && (movableKeys.has(k) || !forbiddenKeys.has(k))) candidates.push([a, b]);
     }
   }
   const limit = new Map<string, number>();
@@ -590,12 +647,17 @@ function bruteForce(d: Division): { missing: number; moves: number } {
   let best = { missing: Number.POSITIVE_INFINITY, moves: Number.POSITIVE_INFINITY };
   for (let mask = 0; mask < 1 << candidates.length; mask++) {
     const deg = new Map(fixedDeg);
+    const hasCreated = new Set<string>();
     let moves = 0;
     for (let i = 0; i < candidates.length; i++) {
       const [a, b] = candidates[i] as Pair;
       if (mask & (1 << i)) {
         deg.set(a, (deg.get(a) ?? 0) + 1);
         deg.set(b, (deg.get(b) ?? 0) + 1);
+        if (!movableKeys.has(key(a, b))) {
+          hasCreated.add(a);
+          hasCreated.add(b);
+        }
       } else if (movableKeys.has(key(a, b))) {
         moves++;
       }
@@ -604,7 +666,10 @@ function bruteForce(d: Division): { missing: number; moves: number } {
     let missing = 0;
     for (const id of remaining) {
       const v = deg.get(id) ?? 0;
-      if (v > (limit.get(id) ?? 0)) ok = false;
+      // Keeping existing pairs may sit at the current degree; whoever is handed
+      // a NEW opponent must end at or below cap.
+      const ceiling = hasCreated.has(id) ? cap : (limit.get(id) ?? 0);
+      if (v > ceiling) ok = false;
       missing += Math.max(0, cap - v);
     }
     if (!ok) continue;
@@ -618,7 +683,7 @@ describe("planDivisionRepair properties", () => {
     fc.assert(
       fc.property(divisionArb(4, 6), (d) => {
         const remaining = d.ids.filter((id) => id !== d.leaver);
-        const plan = planDivisionRepair(remaining, d.matches, d.target);
+        const plan = planDivisionRepair(remaining, d.matches, d.target, d.forbidden);
         const ref = bruteForce(d);
         expect(plan.exact).toBe(true);
         expect(plan.short.reduce((s, x) => s + x.missing, 0)).toBe(ref.missing);
@@ -632,8 +697,8 @@ describe("planDivisionRepair properties", () => {
     fc.assert(
       fc.property(divisionArb(4, 9), (d) => {
         const remaining = d.ids.filter((id) => id !== d.leaver);
-        const plan = planDivisionRepair(remaining, d.matches, d.target);
-        const resync = planDivisionResync(remaining, d.matches, d.target);
+        const plan = planDivisionRepair(remaining, d.matches, d.target, d.forbidden);
+        const resync = planDivisionResync(remaining, d.matches, d.target, d.forbidden);
         const cap = Math.min(d.target, remaining.length - 1);
         const resyncDeg = degreesAfter(
           remaining,
