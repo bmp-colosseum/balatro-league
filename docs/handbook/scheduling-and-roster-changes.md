@@ -82,9 +82,28 @@ and "Drop, no new matches". `dropPlayerFromDivision` (`web/lib/drop-player.ts`):
 3. If the season is a best-N mode, the division's count becomes
    `scheduled - droppedMembers`, so the count falls by one per dropped player.
 4. Refill: ex-opponents get replacement pairings via the resync, never past
-   their slate. No new matches: ex-opponents end one match short.
+   their slate. No new matches: ex-opponents end one match short. Repair:
+   like refill, but the resync may also MOVE unplayed matches between
+   remaining players so everyone reaches their slate (the planner is
+   `planDivisionRepair` in `web/lib/drop-preview-core.ts`). The form field
+   `mode` (refill, repair or none) picks the mode; the older `refill`
+   field (yes/no) is still honoured when `mode` is absent
+   (`parseDropMode`, `web/lib/drop-mode-core.ts`).
 5. Standings are recomputed and the standings channel refresh is queued. An
-   audit row `division.drop` records "opponents refilled" or "no new matches".
+   audit row `division.drop` records "opponents refilled", "opponents
+   re-paired" or "no new matches", plus the `mode`.
+
+#### Repair mode and its guard
+
+The repair plan is always computed at execution time from freshly loaded
+matches, never taken from a preview page. Moved rows are deleted with a
+guarded clause (this division, LEAGUE_BO2, PENDING, 0-0, id in the plan)
+inside one transaction together with creating the replacement pairs. If the
+number deleted differs from the plan (a result landed in the meantime) the
+transaction rolls back and that division falls back to the plain add-only
+refill on freshly loaded matches. A played or reported match is never deleted
+by this path. The drop's result line adds "N unplayed matches moved" when
+any were moved.
 6. The division's Discord role and channel access ARE removed. The season
    League Player role is NOT -- the player still took part this season.
 
@@ -99,7 +118,15 @@ is your current schedule:" followed by the player's schedule.
   up a time." or, under best-N, "You now play **Y** instead. That match is
   optional: play it if you can find a time, and if you can't, nobody is
   marked down for it." then "Everything else on your schedule stays as it
-  was."
+  was." When the lost opponent is still in the division (a repair drop moved
+  the match, the opponent did not leave), the DM says instead: "Your match
+  against **X** has been swapped out to keep everyone's schedule even after
+  **D** left, so if you had a time arranged, you can drop that plan." (without
+  "after **D** left" when no leaver name applies; "matches ... have" for two
+  or more). It sits after the "is off" sentence and before "You now play".
+  The split is made per recipient: opponents no longer ACTIVE are "removed",
+  opponents still ACTIVE are "moved" (`splitLostOpponents`,
+  `web/lib/schedule-diff-core.ts`; optional `moved` in the queue payload).
 - "notice" goes to everyone else still active in the division: "**X** has
   left the division. Your own matchups have not changed -- keep playing them
   as planned."
