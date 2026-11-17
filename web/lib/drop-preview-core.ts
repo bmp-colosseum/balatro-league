@@ -18,10 +18,11 @@
 //   - A "movable" pair is an active-active pair whose kept matches are ALL
 //     unplayed PENDING 0-0. The plan may keep it or delete it (moveIds).
 //   - Any other active-active pair that is not forbidden is "creatable".
-//   - The final graph picks a subset E of movable + creatable pairs. Each
-//     member's final degree must stay <= max(cap, their current degree), so
-//     nobody ever ends above cap unless they already were (a played match
-//     against the leaver can leave a survivor over cap; we never add to that).
+//   - The final graph picks a subset E of movable + creatable pairs. A member
+//     who is handed a NEW opponent (a created pair) must end at or below cap.
+//     A member with no created pair may keep existing unplayed pairs up to
+//     their current degree, which can exceed cap (a played match against the
+//     leaver can leave a survivor over cap); we never add to that.
 //   - Objective, lexicographic: (1) minimise total missing = sum of
 //     max(0, cap - finalDegree); (2) minimise the number of deleted matches
 //     (moveIds.length); (3) tie-break: the first optimum found by a
@@ -72,8 +73,14 @@ export interface DropPreview {
 }
 
 // Hard cap on search nodes so a pathological division can never hang a request.
-// Production divisions (6-8 players, target 4) need a few hundred nodes.
-export const REPAIR_NODE_BUDGET = 400_000;
+// Measured on 300 random divisions per row (40% of matches played, one player
+// dropped): up to 8 survivors at target 4 or 6 always finish exactly in about
+// 1 ms. At 10 survivors and target 6 the budget is hit in roughly 0-45% of
+// cases (more when little is played), worst run about 0.3 s. When it is hit the
+// best plan found so far is returned with exact: false (never worse than
+// add-only; possibly not the minimum), so a UI should treat exact: false as
+// "best found", not "proven optimal".
+export const REPAIR_NODE_BUDGET = 5_000_000;
 
 type Pair = [string, string];
 type Short = { playerId: string; missing: number };
@@ -247,6 +254,7 @@ export function planDivisionRepair(
   let bestMoves = 0;
   const found: { chosen: boolean[] | null } = { chosen: null };
   const chosen: boolean[] = new Array<boolean>(total).fill(false);
+  const createdAt: number[] = new Array<number>(n).fill(0); // created pairs per member in the current branch
   let nodes = 0;
   let aborted = false;
 
@@ -273,27 +281,40 @@ export function planDivisionRepair(
     const e = edges[i] as CandidateEdge;
     const da = deg[e.a] as number;
     const db = deg[e.b] as number;
-    if (da < (lim[e.a] as number) && db < (lim[e.b] as number)) {
+    // A member who is handed a NEW opponent must end at or below cap (like
+    // planDivisionResync: "nobody plays an extra game"), so once a member has a
+    // created pair every further pair at them needs deg < cap. A member with no
+    // created pair may keep existing unplayed pairs up to their current degree
+    // (lim), which can be above cap after a played match against the leaver.
+    const limA = e.movable && (createdAt[e.a] as number) === 0 ? (lim[e.a] as number) : cap;
+    const limB = e.movable && (createdAt[e.b] as number) === 0 ? (lim[e.b] as number) : cap;
+    if (da < limA && db < limB) {
       const gain = (da < cap ? 1 : 0) + (db < cap ? 1 : 0);
-      // A created pair that fills nobody's slot is pointless; a kept movable pair is free.
-      if (e.movable || gain > 0) {
-        deg[e.a] = da + 1;
-        deg[e.b] = db + 1;
-        chosen[i] = true;
-        rec(i + 1, f + gain, moves);
-        chosen[i] = false;
-        deg[e.a] = da;
-        deg[e.b] = db;
+      deg[e.a] = da + 1;
+      deg[e.b] = db + 1;
+      if (!e.movable) {
+        createdAt[e.a] = (createdAt[e.a] as number) + 1;
+        createdAt[e.b] = (createdAt[e.b] as number) + 1;
       }
+      chosen[i] = true;
+      rec(i + 1, f + gain, moves);
+      chosen[i] = false;
+      if (!e.movable) {
+        createdAt[e.a] = (createdAt[e.a] as number) - 1;
+        createdAt[e.b] = (createdAt[e.b] as number) - 1;
+      }
+      deg[e.a] = da;
+      deg[e.b] = db;
     }
     rec(i + 1, f, moves + e.cost);
   };
   rec(0, startF, 0);
 
-  // Budget hit: fall back to the add-only plan and say the search was not exhaustive.
-  if (aborted) return fallback(false);
+  // Budget hit: keep the best plan found so far (always strictly better than
+  // add-only, because only improvements are recorded) and flag it not exhaustive;
+  // with nothing found the add-only plan is returned.
   const best = found.chosen;
-  if (best === null) return fallback(true); // add-only is already optimal
+  if (best === null) return fallback(!aborted); // exact: add-only is already optimal
 
   const finalDeg = new Map(graph.fixedDeg);
   const moveIds: string[] = [];
@@ -315,7 +336,7 @@ export function planDivisionRepair(
     moveIds: moveIds.sort(),
     createPairs: sortedPairs(created),
     short: shortFromDegrees(members, cap, finalDeg),
-    exact: true,
+    exact: !aborted,
   };
 }
 
