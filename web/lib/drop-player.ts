@@ -141,15 +141,6 @@ export async function dropPlayerFromDivision(args: DropPlayerArgs): Promise<Drop
   };
 }
 
-// One-line summary for the ?ok= callout after a drop.
-export function describeDrop(r: Extract<DropPlayerResult, { outcome: "dropped" }>): string {
-  const parts = [
-    `${r.name} dropped`,
-    `${r.voided} unplayed match${r.voided === 1 ? "" : "es"} voided`,
-    r.created > 0 ? `${r.created} new matchup${r.created === 1 ? "" : "s"} drawn` : "no new matchups",
-    `${r.told} player${r.told === 1 ? "" : "s"} told by DM`,
-  ];
-  if (r.moved > 0) parts.splice(3, 0, `${r.moved} unplayed match${r.moved === 1 ? "" : "es"} moved`);
-  if (r.countBest) parts.push(`division now counts best ${r.countBest}`);
-  return parts.join(", ") + ".";
-}
+// One-line summary for the ?ok= callout after a drop (pure, tested in
+// drop-describe-core.test.ts).
+export { describeDrop } from "@/lib/drop-describe-core";

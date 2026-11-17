@@ -101,8 +101,12 @@ guarded clause (this division, LEAGUE_BO2, PENDING, 0-0, id in the plan)
 inside one transaction together with creating the replacement pairs. If the
 number deleted differs from the plan (a result landed in the meantime) the
 transaction rolls back and that division falls back to the plain add-only
-refill on freshly loaded matches. A played or reported match is never deleted
-by this path. The drop's result line adds "N unplayed matches moved" when
+refill on freshly loaded matches. The same rollback happens if the number of
+replacement pairs created differs from the plan. A played or reported match is
+never deleted by this path. A match being played right now (the pair has a
+guided match session that is not COMPLETE or CANCELLED) is never moved either:
+its row has no result until the session ends, so the repair treats it as
+fixed (`loadInSessionPairs`, `lockInSessionMatches`). The drop's result line adds "N unplayed matches moved" when
 any were moved.
 6. The division's Discord role and channel access ARE removed. The season
    League Player role is NOT -- the player still took part this season.
