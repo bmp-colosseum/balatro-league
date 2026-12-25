@@ -69,6 +69,12 @@ describe("this season: the current step", () => {
     expect(t.steps[0]?.detail).toBe("Ends in 20 days");
   });
 
+  it("Play links to the unplayed tab and Clear to the Open tab, both for this season", () => {
+    const t = seasonSteps(input()).thisSeason;
+    expect(t.steps.find((s) => s.key === "play")?.href).toBe("/admin/matches?status=unplayed&season=s1");
+    expect(t.steps.find((s) => s.key === "clear")?.href).toBe("/admin/matches?season=s1");
+  });
+
   it("puts Season winners inside the End step and nowhere else", () => {
     const t = seasonSteps(input()).thisSeason;
     const withLinks = t.steps.filter((s) => (s.extraLinks ?? []).length > 0);
@@ -146,7 +152,12 @@ describe("next season: the current step", () => {
 
   it("close detail names the count and the weekday", () => {
     const t = seasonSteps(input({ round: round({ closesAtMs: Date.UTC(2026, 11, 12, 18) }) })).nextSeason;
-    expect(t.steps[1]?.detail).toBe("71 signed up, closes Sat");
+    expect(t.steps[1]?.detail).toBe("71 signed up, closes Sat, Dec 12 (UTC)");
+  });
+
+  it("the date is the UTC day even late in the evening", () => {
+    const t = seasonSteps(input({ round: round({ closesAtMs: Date.UTC(2026, 11, 12, 23, 59) }) })).nextSeason;
+    expect(t.steps[1]?.detail).toBe("71 signed up, closes Sat, Dec 12 (UTC)");
   });
 
   it("close detail says closed once signups are closed", () => {
@@ -183,19 +194,28 @@ describe("next season: the current step", () => {
 describe("pickNextSeasonRound", () => {
   it.each([
     { name: "none", rounds: [], idx: null },
-    { name: "newest open round", rounds: [{ status: "OPEN" as const, seasonLiveOrEnded: false }], idx: 0 },
+    { name: "newest round that is still a draft", rounds: [{ seasonLiveOrEnded: false }], idx: 0 },
+    { name: "newest round whose season is live", rounds: [{ seasonLiveOrEnded: true }], idx: null },
     {
-      name: "skips a built round whose season is live",
-      rounds: [
-        { status: "BUILT" as const, seasonLiveOrEnded: true },
-        { status: "CLOSED" as const, seasonLiveOrEnded: false },
-      ],
-      idx: 1,
+      name: "never falls through to an older abandoned round",
+      rounds: [{ seasonLiveOrEnded: true }, { seasonLiveOrEnded: false }],
+      idx: null,
     },
-    { name: "keeps a built round that is still a draft", rounds: [{ status: "BUILT" as const, seasonLiveOrEnded: false }], idx: 0 },
-    { name: "only live built rounds", rounds: [{ status: "BUILT" as const, seasonLiveOrEnded: true }], idx: null },
+    {
+      name: "looks only at the newest even when an older one is also a draft",
+      rounds: [{ seasonLiveOrEnded: false }, { seasonLiveOrEnded: false }],
+      idx: 0,
+    },
   ])("$name", ({ rounds, idx }) => {
     expect(pickNextSeasonRound(rounds)).toBe(idx === null ? null : rounds[idx]);
+  });
+
+  it("newest round CLOSED but its season is live: the next-season step is open signups", () => {
+    const closedLive = { ...round({ status: "CLOSED", signupsClosed: true }), seasonLiveOrEnded: true };
+    const picked = pickNextSeasonRound([closedLive]);
+    const res = seasonSteps(input({ round: picked, draft: picked ? { memberCount: 40 } : null }));
+    expect(picked).toBeNull();
+    expect(res.nextSeason.currentKey).toBe("open");
   });
 });
 

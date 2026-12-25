@@ -34,12 +34,12 @@ function NextStepCard({ label, step }: { label: string; step: SeasonStep }) {
 
 export default async function AdminHome() {
   await requireAdmin();
-  const [{ input, result, stats }, unreadDms] = await Promise.all([loadSeasonSteps(), unreadDmCount()]);
+  const [{ input, result, stats, disputedMatches }, unreadDms] = await Promise.all([loadSeasonSteps(), unreadDmCount()]);
 
   const thisStep = currentStep(result.thisSeason);
   const nextStep = currentStep(result.nextSeason);
   const attention = needsAttention({
-    disputedMatches: stats.disputedPairings,
+    disputedMatches,
     unreadDms,
     round: input.round,
     draft: input.draft,

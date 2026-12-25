@@ -10,6 +10,7 @@ import { loadSignupRoundsIndex } from "@/lib/loaders/admin-signups";
 import { loadSeasonLifecycle, loadDraftMemberCount } from "@/lib/loaders/admin-preview";
 import { loadEndSeasonPreview } from "@/lib/loaders/admin-seasons";
 import { loadSeasonAudit } from "@/lib/loaders/season-audit";
+import { resolveSeasonId } from "@/lib/matches-page-core";
 import {
   seasonSteps,
   pickNextSeasonRound,
@@ -25,6 +26,8 @@ export interface SeasonStepsData {
   result: SeasonStepsResult;
   // The home stats the steps were built from, so a page need not load them twice.
   stats: AdminHomeStats;
+  // Disputed matches in the season the Matches page opens on by default.
+  disputedMatches: number;
 }
 
 async function loadActiveSeasonInput(
@@ -59,19 +62,13 @@ async function loadActiveSeasonInput(
 }
 
 async function loadNextSeasonInputs(): Promise<{ round: NextRoundInput | null; draft: NextDraftInput | null }> {
+  // Only the newest round can be next season's. Its own status never says
+  // whether its season already went live, so ask the season.
   const rounds = await loadSignupRoundsIndex();
-  const candidates = await Promise.all(
-    rounds.map(async (r) => {
-      let seasonLiveOrEnded = false;
-      if (r.status === "BUILT" && r.resultingSeasonId) {
-        const life = await loadSeasonLifecycle(r.resultingSeasonId);
-        seasonLiveOrEnded = !life || life.isActive || life.endedAt !== null;
-      } else if (r.status === "BUILT") {
-        seasonLiveOrEnded = true;
-      }
-      return { ...r, seasonLiveOrEnded };
-    }),
-  );
+  const newest = rounds[0];
+  if (!newest) return { round: null, draft: null };
+  const life = newest.resultingSeasonId ? await loadSeasonLifecycle(newest.resultingSeasonId) : null;
+  const candidates = [{ ...newest, seasonLiveOrEnded: !!life && (life.isActive || life.endedAt !== null) }];
   const picked = pickNextSeasonRound(candidates);
   if (!picked) return { round: null, draft: null };
 
@@ -91,13 +88,28 @@ async function loadNextSeasonInputs(): Promise<{ round: NextRoundInput | null; d
   };
 }
 
+// Disputed matches in the season the Matches page opens on by default (same
+// resolveSeasonId, same season list), so the count matches what the link shows.
+async function loadDisputedInMatchesSeason(): Promise<number> {
+  const seasons = await prisma.season.findMany({
+    orderBy: [{ isActive: "desc" }, { number: "desc" }],
+    select: { id: true, number: true, isActive: true },
+  });
+  const seasonId = resolveSeasonId(seasons, undefined);
+  if (!seasonId) return 0;
+  return prisma.match.count({
+    where: { status: "DISPUTED", format: "LEAGUE_BO2", division: { seasonId } },
+  });
+}
+
 export async function loadSeasonSteps(clock: () => number = Date.now): Promise<SeasonStepsData> {
   const nowMs = clock();
   const stats = await loadAdminHomeStats();
-  const [active, next] = await Promise.all([
+  const [active, next, disputedMatches] = await Promise.all([
     stats.activeSeason ? loadActiveSeasonInput(stats.activeSeason) : Promise.resolve(null),
     loadNextSeasonInputs(),
+    loadDisputedInMatchesSeason(),
   ]);
   const input: SeasonStepsInput = { nowMs, active, round: next.round, draft: next.draft };
-  return { input, result: seasonSteps(input), stats };
+  return { input, result: seasonSteps(input), stats, disputedMatches };
 }

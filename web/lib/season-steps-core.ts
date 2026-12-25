@@ -75,10 +75,16 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-function weekdayUtc(ms: number): string {
-  return WEEKDAYS[new Date(ms).getUTCDay()] ?? "";
+// League dates are shown in UTC everywhere on the site (season-window-text.ts,
+// the home page, the hall of fame), so this does the same and says so.
+function closeDateUtc(ms: number): string {
+  const text = new Date(ms).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+  return `${text} (UTC)`;
 }
 
 function finish(steps: SeasonStep[], currentKey: string | null): Track {
@@ -132,7 +138,7 @@ export function thisSeasonTrack(a: ActiveSeasonInput | null, nowMs: number): Tra
       title: "Play matches",
       detail: a.matchesTotal > 0 ? `${a.matchesDone} of ${a.matchesTotal} done` : "No matches yet",
       status: noneLeft ? "done" : "todo",
-      href: "/admin/matches?status=pending",
+      href: `/admin/matches?status=unplayed&season=${a.id}`,
       actionLabel: "See matches",
     },
     {
@@ -143,7 +149,7 @@ export function thisSeasonTrack(a: ActiveSeasonInput | null, nowMs: number): Tra
           ? `${plural(a.unfinished, "match is", "matches are")} still unplayed. Play, settle or cancel them.`
           : "Nothing left to clear.",
       status: noneLeft ? "done" : "todo",
-      href: "/admin/matches?status=pending",
+      href: `/admin/matches?season=${a.id}`,
       actionLabel: "Clear matches",
     },
     {
@@ -196,7 +202,7 @@ export function nextSeasonTrack(
       (round.signupsClosed
         ? ", closed"
         : round.closesAtMs !== null
-          ? `, closes ${weekdayUtc(round.closesAtMs)}`
+          ? `, closes ${closeDateUtc(round.closesAtMs)}`
           : "")
     : "Open signups first.";
 
@@ -265,17 +271,18 @@ export function seasonSteps(input: SeasonStepsInput): SeasonStepsResult {
 }
 
 export interface RoundCandidate {
-  status: "OPEN" | "CLOSED" | "BUILT";
-  // True when the season this round built is running or already ended.
+  // True when the season this round led to is running or already ended. A
+  // round's own status never says so: after close, build, start the round
+  // stays CLOSED while its season is live.
   seasonLiveOrEnded: boolean;
 }
 
-// The round that belongs to NEXT season: newest first. An open or closed
-// round counts; a built round only while the season it built is still a draft.
+// The round that belongs to NEXT season is the newest one, and only while the
+// season it led to (if any) is still a draft. A newer round that has gone live
+// means there is no next-season round yet; never fall back to an older one.
 export function pickNextSeasonRound<T extends RoundCandidate>(roundsNewestFirst: T[]): T | null {
-  return (
-    roundsNewestFirst.find((r) => r.status === "OPEN" || r.status === "CLOSED" || !r.seasonLiveOrEnded) ?? null
-  );
+  const newest = roundsNewestFirst[0];
+  return newest && !newest.seasonLiveOrEnded ? newest : null;
 }
 
 export interface AttentionItem {

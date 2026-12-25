@@ -93,7 +93,7 @@ describe("checkOpenMatches", () => {
           : match({ status: status as "PENDING" | "DISPUTED" }),
       ],
     });
-    expect(checkOpenMatches(d, ended)).toHaveLength(expectedCount);
+    expect(checkOpenMatches(d, ended, "s1")).toHaveLength(expectedCount);
   });
 
   it("names both players and links to the resolve queue", () => {
@@ -101,7 +101,7 @@ describe("checkOpenMatches", () => {
       members: [member("p1", "Alice"), member("p2", "Bob")],
       matches: [match({ status: "PENDING" })],
     });
-    const findings = checkOpenMatches(d, true);
+    const findings = checkOpenMatches(d, true, "s1");
     expect(findings).toEqual([
       {
         severity: "error",
@@ -110,7 +110,7 @@ describe("checkOpenMatches", () => {
         divisionId: "div-1",
         divisionName: "Legendary",
         message: "Open match (PENDING) between Alice and Bob was never resolved",
-        href: "/admin/matches?status=pending",
+        href: "/admin/matches?season=s1",
       },
     ]);
   });
@@ -122,8 +122,9 @@ describe("checkUnsettledCancels", () => {
       members: [member("p1", "Alice"), member("p2", "Bob")],
       matches: [match({ status: "CANCELLED", adminOverrideBy: null })],
     });
-    expect(checkUnsettledCancels(d)).toHaveLength(1);
-    expect(checkUnsettledCancels(d)[0]!.severity).toBe("warn");
+    expect(checkUnsettledCancels(d, "s1")).toHaveLength(1);
+    expect(checkUnsettledCancels(d, "s1")[0]!.severity).toBe("warn");
+    expect(checkUnsettledCancels(d, "s1")[0]!.href).toBe("/admin/matches?season=s1&status=recorded");
   });
 
   it("does not flag a CANCELLED match with an admin reason recorded", () => {
@@ -131,7 +132,7 @@ describe("checkUnsettledCancels", () => {
       members: [member("p1", "Alice"), member("p2", "Bob")],
       matches: [match({ status: "CANCELLED", adminOverrideBy: "admin1" })],
     });
-    expect(checkUnsettledCancels(d)).toHaveLength(0);
+    expect(checkUnsettledCancels(d, "s1")).toHaveLength(0);
   });
 
   it("does not flag a CONFIRMED match", () => {
@@ -139,7 +140,7 @@ describe("checkUnsettledCancels", () => {
       members: [member("p1", "Alice"), member("p2", "Bob")],
       matches: [match({ status: "CONFIRMED" })],
     });
-    expect(checkUnsettledCancels(d)).toHaveLength(0);
+    expect(checkUnsettledCancels(d, "s1")).toHaveLength(0);
   });
 });
 

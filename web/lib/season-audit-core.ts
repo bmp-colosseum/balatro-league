@@ -121,7 +121,7 @@ function displayNameOf(division: SeasonAuditDivisionInput, playerId: string): st
 // between two currently-ACTIVE members once the season has ended -- the
 // pairing was never resolved before the books closed. Not flagged on an
 // active season, where an unplayed match is just normal in-progress play.
-export function checkOpenMatches(division: SeasonAuditDivisionInput, ended: boolean): Finding[] {
+export function checkOpenMatches(division: SeasonAuditDivisionInput, ended: boolean, seasonId: string): Finding[] {
   if (!ended) return [];
   const active = activePlayerIdSet(division);
   const findings: Finding[] = [];
@@ -136,7 +136,7 @@ export function checkOpenMatches(division: SeasonAuditDivisionInput, ended: bool
       divisionId: division.divisionId,
       divisionName: division.name,
       message: `Open match (${m.status}) between ${displayNameOf(division, m.playerAId)} and ${displayNameOf(division, m.playerBId)} was never resolved`,
-      href: "/admin/matches?status=pending",
+      href: `/admin/matches?season=${seasonId}`,
     });
   }
   return findings;
@@ -145,7 +145,7 @@ export function checkOpenMatches(division: SeasonAuditDivisionInput, ended: bool
 // unsettled-cancel (warn): a CANCELLED LEAGUE_BO2 between two ACTIVE members
 // with no adminOverrideBy -- a void that was never attributed to an admin
 // decision. Harmless if intentional, but worth a second look either way.
-export function checkUnsettledCancels(division: SeasonAuditDivisionInput): Finding[] {
+export function checkUnsettledCancels(division: SeasonAuditDivisionInput, seasonId: string): Finding[] {
   const active = activePlayerIdSet(division);
   const findings: Finding[] = [];
   for (const m of division.matches) {
@@ -160,7 +160,7 @@ export function checkUnsettledCancels(division: SeasonAuditDivisionInput): Findi
       divisionId: division.divisionId,
       divisionName: division.name,
       message: `Cancelled match between ${displayNameOf(division, m.playerAId)} and ${displayNameOf(division, m.playerBId)} has no recorded admin reason`,
-      href: "/admin/matches?status=pending",
+      href: `/admin/matches?season=${seasonId}&status=recorded`,
     });
   }
   return findings;
@@ -439,8 +439,8 @@ function countBySeverity(findings: Finding[]): Record<FindingSeverity, number> {
 export function auditSeason(input: SeasonAuditInput): SeasonAuditReport {
   const findings: Finding[] = [];
   for (const division of input.divisions) {
-    findings.push(...checkOpenMatches(division, input.ended));
-    findings.push(...checkUnsettledCancels(division));
+    findings.push(...checkOpenMatches(division, input.ended, input.seasonId));
+    findings.push(...checkUnsettledCancels(division, input.seasonId));
     findings.push(...checkTies(division));
     findings.push(...checkChampion(division, input.ended, input.seasonId));
     findings.push(...checkFinalRanks(division, input.ended, input.seasonId));
