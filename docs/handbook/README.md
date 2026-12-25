@@ -13,7 +13,7 @@ handbook is about behaviour and procedure.
 
 | Page | What it answers | Owner |
 |---|---|---|
-| [season-lifecycle.md](season-lifecycle.md) | Signups, building divisions, starting, running and ending a season; the Season tools page | TO |
+| [season-lifecycle.md](season-lifecycle.md) | Signups, building divisions, starting, running and ending a season; the Season checklist page | TO |
 | [scheduling-and-roster-changes.md](scheduling-and-roster-changes.md) | How schedules are drawn, and what happens when a player is added, moved, dropped or reinstated | TO + whoever edits `schedule*.ts` |
 | [standings-and-tiebreaks.md](standings-and-tiebreaks.md) | Points, scoring modes, the chain and lives tiebreaks, the standings cache, the hand-mirrored files | whoever edits `standings*.ts` |
 | [matches-and-results.md](matches-and-results.md) | Start a match, pick/ban, lives, result posts, confirm/dispute, admin Matches page, forfeit/DQ/void | whoever edits `src/commands/match-buttons.ts` or `web/lib/match-admin.ts` |

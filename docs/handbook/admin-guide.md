@@ -7,15 +7,23 @@ admin page today.
 
 Navigation (`web/lib/nav-links.ts`):
 
-- "Inbox" = `/admin`, the dashboard with active-season counts.
-- "Matches" dropdown: Matches, Divisions, Data Audit, Participation, At Stake.
+The menu is two rows with no dropdowns. The top row is the sections; the second
+row is the pages of the section you are in. On a phone each row scrolls
+sideways.
+
+- "Home" = `/admin`: "Do this next" (the current step for this season and for
+  next season), "Needs attention" (disputed matches in the current season,
+  unread messages, divisions built with nobody in them, signups still open
+  after building), and a player/division finder.
+- "Season": Checklist (`/admin/season-tools`), Signups, Seasons, Divisions,
+  Standings preview.
+- "Matches": All matches, Schedule check, Participation, At stake.
 - "Messages" = `/admin/messages`, with tabs including Inbox (player DMs),
   Sent, Failed, Transcripts.
-- "Season tools" = `/admin/season-tools`.
-- "Settings" dropdown: Settings (devops only), Config, Traits, Deck Bans,
-  Avoided Pairs, Bans, MMR.
-- "System" dropdown: Activity, Play Times, Ops (devops only), Host, Role
-  audit, Action log, Season Audit.
+- "Settings": Site settings (devops only), Config, Traits, Deck Bans, Avoided
+  Pairs, Bans, MMR.
+- "System": Activity, Play times, Ops (devops only), Host, Role check, Admin
+  log, Season check.
 
 Division admin tools are on the public division page `/divisions/{id}` under
 "Admin tools", visible to admins only. Roster tools are on `/seasons/{id}`
@@ -71,8 +79,9 @@ the newcomer inherits the schedule and is DM'd it.
 
 ## Fix a result
 
-1. `/admin/matches`, filter by division or search a name.
-2. On the match row pick the correct result in the dropdown and press "Set".
+1. `/admin/matches` opens on matches that still need something. For a finished
+   one, use the "Recorded" tab. Filter by division or search a name.
+2. Open the match row, pick the correct result in the dropdown and press "Set".
 3. To remove a result entirely press "Undo" and confirm ("Standings fall back
    to the next tiebreaker."). There is no undo of Undo.
 4. A reported result counts immediately now -- there's no Confirm/Dispute
@@ -109,15 +118,15 @@ Check the season's tiebreak mode first (`/admin/standings-preview`, the
 
 ## End a season
 
-1. `/admin/season-tools`, step 8 "Season audit": clear every finding
+1. `/admin/season-tools`, "This season", "Check for problems": clear every finding
    (open matches, unresolved ties, missing champions).
-2. Step 9 "Winners": set each division's champion on
+2. "Season winners" (under "End the season"): set each division's champion on
    `/admin/seasons/{id}/winners`. Award champion roles from `/seasons/{id}`,
    "Award champion roles".
-3. Step 10 "End season": review the movement preview on
+3. "End the season": review the movement preview on
    `/admin/seasons/{id}/end`, press "End season + apply ratings", confirm.
-4. Afterwards: step 11 "Hall of Fame" to check the page, step 12 "Roles" for
-   the role audit.
+4. Afterwards, from "Also useful": "Hall of Fame" to check the page and "Role
+   check".
 
 Effects and order in [season-lifecycle.md](season-lifecycle.md#5-ending-a-season).
 Division channels and roles are deleted by this step.
@@ -132,13 +141,23 @@ Division channels and roles are deleted by this step.
 
 ## Build and start a season
 
-1. Season tools step 3: "Preview", then "Build", then "Set up the season -
-   place N players".
-2. Check the divisions on `/admin/divisions`; adjust opponents per player or
-   promote/relegate counts there if needed.
-3. Step 4: `/admin/seasons`, "Start season". This locks schedules, creates
-   channels and roles, and once bootstrap finishes DMs every player their
-   matchups and posts the start announcement.
+1. Season checklist, "Next season", "Build divisions". Choose how many Rare,
+   Uncommon and Common divisions you want (or press "Use last season's numbers") and press "Update preview". The preview shows the real
+   size of every division. Press "Build the draft".
+2. Arrange players on the same page. Tick several (or "Select all" on a
+   division), pick a division in the bar at the bottom and press "Move". Or
+   use one row's "move" list, or drag with a mouse. "Undo" reverses the last
+   move. Everything saves by itself.
+3. Wrong number of divisions? Open "How many divisions? Lay the draft out
+   again", choose, "Preview", then "Redo this draft". Hand moves are lost;
+   players you added by hand stay.
+4. Adjust opponents per player or promote/relegate counts on
+   `/admin/divisions` if needed.
+5. End the running season first. "Start season" warns when one is still
+   running, because starting closes it without saving final placements.
+6. "Start season". This locks schedules, creates channels and roles, and once
+   bootstrap finishes DMs every player their matchups and posts the start
+   announcement.
 
 ## Send the welcome guide
 
@@ -182,8 +201,7 @@ quick-roll bar, division welcomes). See [messages-and-dms.md](messages-and-dms.m
 
 ## Things to know that are not obvious
 
-- "Inbox" in the nav is the dashboard. Player DMs are the Inbox tab inside
-  Messages.
+- Player DMs are the Inbox tab inside Messages.
 - Roster tools are on `/seasons/{id}`, not in the nav.
 - "Remove" on the division page hard-deletes a membership and all its
   matches; it asks for confirmation first, same as Drop.

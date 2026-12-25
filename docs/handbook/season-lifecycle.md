@@ -1,7 +1,7 @@
 # Season lifecycle
 
 End to end: signups open, divisions get built, the season starts, play happens,
-the season ends. The Season tools page (`/admin/season-tools`) walks the same
+the season ends. The Season checklist page (`/admin/season-tools`) walks the same
 order as this page, so the two should always agree.
 
 Sources: [src/auto-signups.ts](../../src/auto-signups.ts),
@@ -89,18 +89,37 @@ because a built round keeps accepting late sign-ups.
 
 A late joiner is added on `/admin/signups/{roundId}` (`addSignupToRound`). An
 unbuilt draft absorbs them automatically (`absorbSignupsIntoDraft` in
-`build-season-continuity.ts`). A live or ended season is never touched; use
+`build-season-continuity.ts`), into the draft's own divisions, including any
+added by hand. A season that is live, ended, locked or already has matches is
+never touched; use
 the roster tools in [scheduling-and-roster-changes.md](scheduling-and-roster-changes.md).
 
 ## 2. Building divisions
 
-Season tools step 3: "Preview", then "Build" (`/admin/signups/{id}/build`),
-then the button "Set up the season - place N players".
+Season checklist, "Next season", "Build divisions" opens
+`/admin/signups/{id}/preview`. Choose the number of Rare, Uncommon and Common
+divisions, "Update preview", then "Build the draft". A first season with no
+history uses `/admin/signups/{id}/build` instead.
+
+- `buildSeasonFromContinuity` (`web/lib/build-season-continuity.ts`) does the
+  whole build in one transaction, so a failure changes nothing. "Build the
+  draft" refuses when the draft already has players.
+- "Redo this draft" replaces an existing draft with a new shape. It places
+  everyone again from last season's results. Hand moves are lost and
+  per-division settings go back to defaults; players added by hand and the
+  subtitle stay. It refuses if the season is live, ended, locked or has any
+  match (`canRelay` in `web/lib/season-shape-core.ts`), which covers a
+  reopened season. The previous layout is kept in the audit log.
+- Both buttons stay off while the numbers differ from the preview.
+- Moving players (`web/lib/move-division-members.ts`) works only on a draft
+  with no matches. A move updates the membership row, so the player's starting
+  seed is kept.
 
 - `buildSeasonFromRound` (`web/lib/build-season.ts`) either creates the season
   with its tiers and divisions, or populates an existing empty one. Banned
   players are dropped. The season is left inactive.
-- Ladder shape (`owenLadder` in `web/lib/season-plan.ts`): Legendary is one
+- Default ladder shape, used when no numbers are chosen (`owenLadder` in
+  `web/lib/season-plan.ts`): Legendary is one
   division; Rare, Uncommon and Common each get 5 divisions when there are 96
   or more sign-ups, 4 at 78 or more, otherwise 3.
 - Placement with history (`build-season-continuity.ts` and
@@ -134,7 +153,11 @@ then the button "Set up the season - place N players".
 ## 3. Starting a season
 
 `/admin/seasons`, "Start season", or set `Season.scheduledStartAt` and let the
-bot's 60-second sweep activate it (`src/match-sweep.ts`).
+bot's 60-second sweep activate it (`src/match-sweep.ts`). The button is the
+same everywhere (`web/components/StartSeasonForm.tsx`) and warns when another
+season is still running: step 1 below closes that season without final
+placements. A scheduled start does the same with no warning, so end the old
+season first.
 
 `performSeasonActivation` (`web/lib/season-activation.ts`) does, in order:
 
@@ -162,12 +185,11 @@ them, not the schedule lock.
 
 ## 4. During the season
 
-Season tools, "During the season":
-
-- Step 5 "Resolve": link to `/admin/matches?status=pending`.
-- Step 6 "Standings preview": `/admin/standings-preview` (best-N preview,
-  tiebreak switch, shootout clean-up).
-- Step 7 "Play times": `/admin/play-times`.
+Season checklist, "This season": "Set an end date", "Play matches" (opens
+`/admin/matches?status=unplayed`), "Clear unfinished matches" (opens
+`/admin/matches`), "Check for problems", "End the season". "Standings preview"
+(best-N preview, tiebreak switch, shootout clean-up) and "Play times" are under
+"Also useful".
 
 Background work the bot does on its own: the match sweep every 60 seconds,
 the standings channel refresh every 15 minutes, the shootout check whenever a
@@ -178,8 +200,9 @@ Details in [matches-and-results.md](matches-and-results.md) and
 
 ## 5. Ending a season
 
-Season tools, "End of season": step 8 "Season audit", step 9 "Winners", step
-10 "End season". Then "After": step 11 "Hall of Fame", step 12 "Roles".
+Season checklist, "This season": "Check for problems", then "End the season",
+with "Season winners" linked inside it. Afterwards, "Hall of Fame" and "Role
+check" under "Also useful".
 
 ### Winners first
 
@@ -224,23 +247,29 @@ The same core backs `POST /api/admin/end-season` (bearer `ADMIN_TOKEN`).
 End season does not build or open the next season. The auto-open tick and
 the build steps above do that.
 
-## Season tools page, in full
+## Season checklist page, in full
 
-| Step | Heading | Links or buttons |
+`/admin/season-tools`. Two tracks. Each shows finished steps as one "done"
+line, the current step as a card with its button, and later steps as links.
+Home shows only the current step of each track. The rules are in
+`web/lib/season-steps-core.ts`.
+
+| Track | Step | Opens |
 |---|---|---|
-| 1 | Open signups | "Signups" (chip: round status, count) |
-| 2 | Review signups | "Review" |
-| 3 | Build divisions | "Preview", "Build", "View divisions" |
-| 4 | Activate | "Seasons" (chip: active season) |
-| - | New players | "Preview: DM the guide to me", "Send to all N new players" |
-| 5 | Resolve | "Matches" |
-| 6 | Standings preview | "Standings preview" |
-| 7 | Play times | "Play times" |
-| 8 | Season audit | `/admin/season-audit` |
-| 9 | Winners | `/admin/seasons/{id}/winners` |
-| 10 | End season | `/admin/seasons/{id}/end` |
-| 11 | Hall of Fame | `/hall-of-fame` |
-| 12 | Roles | `/admin/roles` |
+| This season | Set an end date | the season's settings |
+| This season | Play matches | `/admin/matches?status=unplayed` |
+| This season | Clear unfinished matches | `/admin/matches` |
+| This season | Check for problems | `/admin/season-audit` |
+| This season | End the season | `/admin/seasons/{id}/end`, plus "Season winners" |
+| Next season | Open signups | `/admin/seasons` |
+| Next season | Close signups | `/admin/seasons` |
+| Next season | Build divisions | `/admin/signups/{id}/preview` |
+| Next season | Arrange players | `/admin/signups/{id}/preview` |
+| Next season | Start the season | the "Start season" button |
+
+"This season" appears only while a season is active. "Next season" follows the
+newest signup round, and goes back to "Open signups" once that round's season
+is live or ended. Below the tracks: the "New players" card and "Also useful".
 
 ## Things to know that are not obvious
 

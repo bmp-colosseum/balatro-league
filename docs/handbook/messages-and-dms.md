@@ -14,7 +14,7 @@ list. `docs/arch/channel-registry.md` is a proposal, not the live list.
 
 | Message | Where | When | Wording lives in |
 |---|---|---|---|
-| Welcome guide (3 DMs) + public `/how-it-works` page | DM, web | first season for a player; Season tools "Preview" / "Send to all"; page is always public | `buildOnboardingGuideMessages` / `buildOnboardingGuideSections`, [src/onboarding-guide.ts](../../src/onboarding-guide.ts); sender `src/onboarding-dm.ts`; page `web/app/how-it-works/page.tsx` |
+| Welcome guide (3 DMs) + public `/how-it-works` page | DM, web | first season for a player; Season checklist "Preview" / "Send to all"; page is always public | `buildOnboardingGuideMessages` / `buildOnboardingGuideSections`, [src/onboarding-guide.ts](../../src/onboarding-guide.ts); sender `src/onboarding-dm.ts`; page `web/app/how-it-works/page.tsx` |
 | Season-start matchups DM | DM | once every division channel is bootstrapped | `queueSeasonOnboardingDms`, `src/queue.ts` |
 | Season-start post | `#league-announcements` | same moment | `announceSeasonStartIfComplete`, `src/queue.ts`; channels-disabled variant in `web/lib/season-activation.ts` |
 | Division welcome (pinned) | division channel | bootstrap, `/league refresh-welcome`, `/league re-ping`, after a schedule regenerate | `renderDivisionWelcome`, `src/queue.ts` |
@@ -92,7 +92,7 @@ content falls back to its own evergreen wording (same fallback the DM uses
 when `seasonWindowLines` is empty) -- there's no separate "public" copy to
 keep in sync.
 
-Season tools, "New players" card:
+Season checklist, "New players" card:
 
 - "Preview: DM the guide to me" sends the three DMs to the admin, every time
   (`force: true`).
@@ -113,7 +113,7 @@ anywhere else yet; this section is the source.
 - Singular and plural must agree. There is no shared helper; each call site
   handles it ("they left" vs "they have left" in `schedule-change-text.ts`,
   `pluralDays` in `web/lib/season-countdown-core.ts`, `new player{s}` on the
-  Season tools page). Check both forms whenever a count is interpolated.
+  Season checklist page). Check both forms whenever a count is interpolated.
 - Promotion and relegation wording comes from the shared `up()` / `down()`
   helpers duplicated in `src/onboarding-guide.ts` and `src/queue.ts` so the
   guide and the welcome never drift.

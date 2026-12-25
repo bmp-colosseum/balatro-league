@@ -124,10 +124,12 @@ Players move a match PENDING to CONFIRMED or DISPUTED. Only admins (web, or
 
 ## Admin Matches page (`/admin/matches`)
 
-Filters: season, division, status ("All", "Pending", "Disputed", "Unplayed",
-"Recorded"), older than N days, name search, "Involves a dropped player".
-Sections: Disputed, Pending, Unplayed, Recorded. The old `/admin/results`,
-`/admin/disputes` and `/admin/resolve` routes redirect here.
+Opens on the "Open" tab: disputed, pending and unplayed matches in the current
+season. Tabs with counts: "Open", "Disputed", "Pending", "Unplayed",
+"Recorded", "All". Filters: season, division, name search; "older than N days"
+and "Involves a dropped player" are under "More filters". Each match is one
+row; open it for its tools. The old `/admin/results`, `/admin/disputes` and
+`/admin/resolve` routes redirect here.
 
 Per match:
 
@@ -138,8 +140,9 @@ Per match:
   original", or a custom result and "Apply", each with its own confirm.
 - Shootout card: "Record shootout"; undo asks "Undo this shootout?".
 
-Bulk resolve: tick "Select all shown", choose "Void", "Forfeit for player A",
-"Forfeit for player B" or "Double forfeit", add a reason, "Preview", then
+Bulk resolve: tick "Select all shown", choose "Void", "First player
+forfeits (loses)", "Second player forfeits (loses)" (first means the player
+named first in "A vs B") or "Double forfeit", add a reason, "Preview", then
 "Apply to N match(es)". Disputed matches only accept Void. Bulk actions post
 nothing to Discord.
 

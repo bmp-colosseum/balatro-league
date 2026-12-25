@@ -146,10 +146,10 @@ export default async function PlacementPreviewPage({
       ]);
       const chosen = standardShapeInputs(shape) ?? draftInputs;
       if (continuity === "NO_ROUND" || continuity === "NO_SEASON") {
-        pill = infoPill("re-lay preview");
+        pill = infoPill("preview");
         body = <div className="card">Couldn&apos;t load the projection.</div>;
       } else {
-        pill = infoPill("re-lay preview, nothing saved");
+        pill = infoPill("preview, nothing saved");
         body = (
           <ShapeDirtyProvider>
             <SeasonShapePicker
@@ -167,9 +167,9 @@ export default async function PlacementPreviewPage({
                 <input type="hidden" name="common" value={chosen.common} />
                 <DirtyGate>
                   <ConfirmButton
-                    message={`Re-lay this draft as ${1 + chosen.rare + chosen.uncommon + chosen.common} divisions (Rare ${chosen.rare}, Uncommon ${chosen.uncommon}, Common ${chosen.common})? Everyone is placed again from last season's results. Moves you made by hand are lost, and per-division settings go back to the defaults. People you added by hand stay in.`}
+                    message={`Redo this draft as ${1 + chosen.rare + chosen.uncommon + chosen.common} divisions (Rare ${chosen.rare}, Uncommon ${chosen.uncommon}, Common ${chosen.common})? Everyone is placed again from last season's results. Moves you made by hand are lost, and per-division settings go back to the defaults. People you added by hand stay in.`}
                   >
-                    Re-lay this draft
+                    Redo this draft
                   </ConfirmButton>
                 </DirtyGate>
                 <Link href={previewHref}>Back to the draft</Link>

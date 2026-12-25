@@ -60,7 +60,7 @@ export function SeasonShapePicker({
   playerCount: number;
   topFixedSize: number;
   submitLabel?: string;
-  // Rendered beside the form (outside it), e.g. the "Re-lay this draft" button.
+  // Rendered beside the form (outside it), e.g. the "Redo this draft" button.
   children?: ReactNode;
 }) {
   const [values, setValues] = useState<Record<Field, string>>({
@@ -116,7 +116,7 @@ export function SeasonShapePicker({
           {sameAsLastHref && (
             <>
               {" "}
-              <Link href={sameAsLastHref}>Same as last season</Link>
+              <Link href={sameAsLastHref}>Use last season&apos;s numbers</Link>
             </>
           )}
         </div>
