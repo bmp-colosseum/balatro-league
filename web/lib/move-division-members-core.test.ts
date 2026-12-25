@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import fc from "fast-check";
-import { planBulkMove, describeMove, type PlanMember } from "./move-division-members-core.js";
+import { planBulkMove, planPositionMove, describeMove, type PlanMember } from "./move-division-members-core.js";
 
 const m = (playerId: string, divisionId: string, draftOrder: number, joinedAt = 0): PlanMember => ({
   playerId,
@@ -90,6 +90,20 @@ describe("planBulkMove", () => {
         expect(target).toEqual(target.map((_, i) => i));
       }),
     );
+  });
+});
+
+describe("planPositionMove", () => {
+  it.each([
+    [0, ["z", "a", "b"]],
+    [1, ["a", "z", "b"]],
+    [99, ["a", "b", "z"]],
+    [-3, ["z", "a", "b"]],
+  ])("index %i", (index, expected) => {
+    expect(planPositionMove([m("a", "T", 0), m("b", "T", 1)], "z", index)).toEqual(expected);
+  });
+  it("ignores the mover if already present", () => {
+    expect(planPositionMove([m("a", "T", 0), m("b", "T", 1)], "a", 1)).toEqual(["b", "a"]);
   });
 });
 

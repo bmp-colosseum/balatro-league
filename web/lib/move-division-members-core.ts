@@ -23,7 +23,7 @@ export interface BulkMovePlan {
   unknownPlayerIds: string[]; // not a member of this season
 }
 
-function byOrder(a: PlanMember, b: PlanMember): number {
+export function byOrder(a: PlanMember, b: PlanMember): number {
   return a.draftOrder - b.draftOrder || a.joinedAt - b.joinedAt || (a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0);
 }
 
@@ -70,6 +70,14 @@ export function planBulkMove(
     draftOrder: existing.length + i,
   }));
   return { moves, reorders, skippedPlayerIds, unknownPlayerIds };
+}
+
+// New target order for one player dropped at `index` (clamped). `others` are the
+// target's current members without the mover; returns player ids in final order.
+export function planPositionMove(others: PlanMember[], playerId: string, index: number): string[] {
+  const ids = [...others].filter((m) => m.playerId !== playerId).sort(byOrder).map((m) => m.playerId);
+  const at = Math.max(0, Math.min(index, ids.length));
+  return [...ids.slice(0, at), playerId, ...ids.slice(at)];
 }
 
 export function describeMove(count: number, targetName: string): string {

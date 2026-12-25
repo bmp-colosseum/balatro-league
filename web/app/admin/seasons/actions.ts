@@ -1246,116 +1246,25 @@ export async function moveDivisionMemberToPosition(formData: FormData): Promise<
     return { ok: false, error: "That move was incomplete. Refresh and try again." };
   }
 
-  const season = await prisma.season.findUnique({
-    where: { id: seasonId },
-    select: { id: true, isActive: true, endedAt: true },
-  });
-  if (!season) return { ok: false, error: "Season not found." };
-  if (season.isActive || season.endedAt) {
-    return { ok: false, error: "This season is live or ended, so players can't be moved here." };
-  }
-
-  const targetDivision = await prisma.division.findUnique({
-    where: { id: targetDivisionId },
-    select: { id: true, seasonId: true, name: true, discordRoleId: true },
-  });
-  if (!targetDivision || targetDivision.seasonId !== seasonId) {
-    return { ok: false, error: "That division is gone. Refresh the page." };
-  }
-
-  const moving = await prisma.divisionMember.findFirst({
-    where: { playerId, division: { seasonId } },
-    include: {
-      division: { select: { id: true, name: true, discordRoleId: true } },
-      player: { select: { id: true, discordId: true, displayName: true } },
-    },
-  });
-  if (!moving) return { ok: false, error: "That player is no longer in this season. Refresh the page." };
-
-  const isCrossDivision = moving.divisionId !== targetDivision.id;
-
-  // Snapshot current target-division order (excluding the moving
-  // member if it lives here today) so we can splice cleanly.
-  const targetMembers = await prisma.divisionMember.findMany({
-    where: { divisionId: targetDivision.id },
-    orderBy: [{ draftOrder: "asc" }, { joinedAt: "asc" }],
-    select: { id: true, playerId: true },
-  });
-  const filtered = targetMembers.filter((m) => m.playerId !== playerId);
-  const insertAt = Math.max(0, Math.min(targetIndexRaw, filtered.length));
-
-  // Rebuild the new order as a list of memberIds. If cross-division,
-  // we don't have a target-member id for the moving player yet —
-  // upsert below will resolve that. Track it by playerId for the
-  // post-upsert pass that writes draftOrder.
-  const newOrderPlayerIds = [
-    ...filtered.slice(0, insertAt).map((m) => m.playerId),
-    playerId,
-    ...filtered.slice(insertAt).map((m) => m.playerId),
-  ];
-
-  // Cross-division Discord role bookkeeping (only when actually
-  // changing divisions). Same shape as placePlayerInDivision but
-  // inlined so the entire move runs in one transaction below.
-  let previousRoleRemoved = false;
-  if (isCrossDivision) {
-    const guildId = process.env.DISCORD_GUILD_ID;
-    if (guildId && moving.division.discordRoleId) {
-      const { removeGuildMemberRole } = await import("@/lib/discord");
-      previousRoleRemoved = await removeGuildMemberRole(
-        guildId,
-        moving.player.discordId,
-        moving.division.discordRoleId,
-      );
-    }
-  }
-
-  await prisma.$transaction(async (tx) => {
-    if (isCrossDivision) {
-      // Move the membership row across divisions. We can't simply
-      // update divisionId because of the (divisionId, playerId)
-      // unique constraint colliding if a stale row exists — defensively
-      // delete+create-or-update to match placePlayerInDivision semantics.
-      await tx.divisionMember.delete({ where: { id: moving.id } });
-      await tx.divisionMember.upsert({
-        where: { divisionId_playerId: { divisionId: targetDivision.id, playerId } },
-        create: {
-          divisionId: targetDivision.id,
-          seasonId,
-          playerId,
-          status: "ACTIVE",
-          draftOrder: insertAt,
-        },
-        update: { status: "ACTIVE", droppedAt: null, dropoutReason: null },
-      });
-    }
-    // Rewrite draftOrder for every member of the target division so
-    // the resulting sequence matches newOrderPlayerIds exactly.
-    for (let i = 0; i < newOrderPlayerIds.length; i++) {
-      const pid = newOrderPlayerIds[i]!;
-      await tx.divisionMember.updateMany({
-        where: { divisionId: targetDivision.id, playerId: pid },
-        data: { draftOrder: i },
-      });
-    }
-  });
+  const { moveMemberToPosition } = await import("@/lib/move-division-members");
+  const res = await moveMemberToPosition({ seasonId, playerId, targetDivisionId, targetIndex: targetIndexRaw });
+  if (!res.ok) return res;
 
   recordAudit({
     actor: actorFromAdminUser(user),
     action: "division.move-to-position",
     targetType: "DivisionMember",
     targetId: playerId,
-    summary: isCrossDivision
-      ? `Moved ${moving.player.displayName} → ${targetDivision.name} @ #${insertAt + 1} (from ${moving.division.name})`
-      : `Reordered ${moving.player.displayName} within ${targetDivision.name} → #${insertAt + 1}`,
+    summary: res.crossDivision
+      ? `Moved ${res.playerName} to ${res.targetName} @ #${res.insertAt + 1} (from ${res.fromDivisionName})`
+      : `Reordered ${res.playerName} within ${res.targetName} to #${res.insertAt + 1}`,
     metadata: {
       seasonId,
       playerId,
-      fromDivisionId: moving.division.id,
-      toDivisionId: targetDivision.id,
-      targetIndex: insertAt,
-      crossDivision: isCrossDivision,
-      previousRoleRemoved,
+      fromDivisionId: res.fromDivisionId,
+      toDivisionId: targetDivisionId,
+      targetIndex: res.insertAt,
+      crossDivision: res.crossDivision,
     },
   });
 

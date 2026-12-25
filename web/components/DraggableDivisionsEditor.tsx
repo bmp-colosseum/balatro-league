@@ -144,11 +144,20 @@ type UndoStep =
 interface UndoRecord {
   single: boolean;
   steps: UndoStep[];
+  // Why an undo stopped partway; shown again after the editor remounts.
+  note?: string;
 }
 const lastMoveBySeason = new Map<string, UndoRecord>();
-function readLastMove(seasonId: string): UndoRecord | null {
+// Drops the record when any division it points at is gone (e.g. after a re-lay).
+function readLastMove(seasonId: string, divisionIds: Set<string>): UndoRecord | null {
   if (typeof window === "undefined") return null;
-  return lastMoveBySeason.get(seasonId) ?? null;
+  const rec = lastMoveBySeason.get(seasonId);
+  if (!rec) return null;
+  if (rec.steps.some((s) => !divisionIds.has(s.divisionId))) {
+    lastMoveBySeason.delete(seasonId);
+    return null;
+  }
+  return rec;
 }
 function writeLastMove(seasonId: string, rec: UndoRecord | null): void {
   if (typeof window === "undefined") return;
@@ -184,10 +193,12 @@ export function DraggableDivisionsEditor({
   const [everSaved, setEverSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   // Plain-words reason when the server refuses a move (live season, player gone...).
-  const [moveNote, setMoveNote] = useState<string | null>(null);
+  const [lastMove, setLastMove] = useState<UndoRecord | null>(() =>
+    readLastMove(seasonId, new Set(divisions.map((d) => d.id))),
+  );
+  const [moveNote, setMoveNote] = useState<string | null>(() => lastMove?.note ?? null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkTarget, setBulkTarget] = useState("");
-  const [lastMove, setLastMove] = useState<UndoRecord | null>(() => readLastMove(seasonId));
   const divRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
   // Row refs keyed by `${divisionId}:${memberId}` so we can recover
   // both the per-row rect AND its position within the division
@@ -447,10 +458,11 @@ export function DraggableDivisionsEditor({
             res = await moveDivisionMembers(fd);
           }
           if (!res.ok) {
-            const rest: UndoRecord = { single: rec.single, steps: remaining };
+            const note = `Undo stopped: ${res.error}`;
+            const rest: UndoRecord = { single: rec.single, steps: remaining, note };
             writeLastMove(seasonId, rest);
             setLastMove(rest);
-            setMoveNote(`Undo stopped: ${res.error}`);
+            setMoveNote(note);
             return;
           }
           remaining = remaining.slice(1);
