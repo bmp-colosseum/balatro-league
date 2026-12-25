@@ -29,7 +29,7 @@ export default async function RoleAuditPage() {
       <SiteNav activePath="/admin" />
       <AdminNav activePath="/admin/roles" />
       <main>
-        <h2>Role audit</h2>
+        <h2>Role check</h2>
         <p className="muted">
           Who SHOULD hold each league-managed Discord role vs who actually does, plus every other role in the
           server so you can decide which extras (star / winner badges, etc.) deserve a rule of their own.

@@ -1,80 +1,95 @@
+import Link from "next/link";
 import { requireAdmin } from "@/lib/admin";
-import { loadAdminHomeStats } from "@/lib/loaders/admin";
 import { unreadDmCount } from "@/lib/loaders/dms";
-import { seasonCountdown } from "@/lib/season-countdown-core";
+import { loadSeasonSteps } from "@/lib/loaders/season-steps";
+import { currentStep, needsAttention, type SeasonStep } from "@/lib/season-steps-core";
 import { SiteNav } from "@/components/SiteNav";
 import { AdminNav } from "@/components/AdminNav";
+import { AdminFinder } from "@/components/AdminFinder";
+import { Button } from "@/components/ui/button";
 
 export const dynamic = "force-dynamic";
 
+function NextStepCard({ label, step }: { label: string; step: SeasonStep }) {
+  return (
+    <div className="card" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div className="muted" style={{ fontSize: 12, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
+        {label}
+      </div>
+      <strong style={{ fontSize: 16 }}>{step.title}</strong>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        {step.detail}
+      </p>
+      <div style={{ marginTop: 4 }}>
+        <Button render={<Link href={step.href} />} nativeButton={false} className="h-11 px-5 text-sm">
+          {step.actionLabel}
+        </Button>
+      </div>
+      <Link href="/admin/season-tools" className="muted" style={{ fontSize: 12, display: "inline-flex", minHeight: 44, alignItems: "center" }}>
+        See all steps
+      </Link>
+    </div>
+  );
+}
+
 export default async function AdminHome() {
   await requireAdmin();
-  const [stats, unreadDms] = await Promise.all([loadAdminHomeStats(), unreadDmCount()]);
-  const countdown = stats.activeSeason
-    ? seasonCountdown({
-        startMs: stats.activeSeason.startedAt.getTime(),
-        scheduledEndMs: stats.activeSeason.scheduledEndAt?.getTime() ?? null,
-        endedMs: stats.activeSeason.endedAt?.getTime() ?? null,
-        nowMs: Date.now(),
-      })
-    : null;
+  const [{ input, result, stats }, unreadDms] = await Promise.all([loadSeasonSteps(), unreadDmCount()]);
+
+  const thisStep = currentStep(result.thisSeason);
+  const nextStep = currentStep(result.nextSeason);
+  const attention = needsAttention({
+    disputedMatches: stats.disputedPairings,
+    unreadDms,
+    round: input.round,
+    draft: input.draft,
+  });
+
+  const facts: string[] = [];
+  if (stats.activeSeason && input.active) {
+    facts.push(stats.activeSeason.name);
+    facts.push(`${stats.activeSeason.divisionCount} division${stats.activeSeason.divisionCount === 1 ? "" : "s"}`);
+    facts.push(`${input.active.matchesDone} of ${input.active.matchesTotal} matches done`);
+  } else {
+    facts.push("No active season");
+  }
+  facts.push(`${stats.totalPlayers} player${stats.totalPlayers === 1 ? "" : "s"}`);
 
   return (
     <>
       <SiteNav activePath="/admin" />
       <AdminNav activePath="/admin" />
       <main>
-        <h2>Inbox</h2>
+        <h2>Home</h2>
 
-        {(stats.disputedPairings > 0 || unreadDms > 0) && (
-          <div className="card" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <strong>Needs attention</strong>
-            {stats.disputedPairings > 0 && (
-              <div>
-                <strong>{stats.disputedPairings}</strong> disputed match{stats.disputedPairings === 1 ? "" : "es"}
-                {" -- "}
-                <a href="/admin/matches?status=disputed">Review in Matches {"->"}</a>
-              </div>
-            )}
-            {unreadDms > 0 && (
-              <div>
-                <strong>{unreadDms}</strong> unread DM{unreadDms === 1 ? "" : "s"}
-                {" -- "}
-                <a href="/admin/messages">Open Messages {"->"}</a>
-              </div>
-            )}
-          </div>
-        )}
+        <h3 style={{ marginBottom: 6 }}>Do this next</h3>
+        <div className="grid grid-2">
+          {thisStep && <NextStepCard label="This season" step={thisStep} />}
+          {nextStep && <NextStepCard label="Next season" step={nextStep} />}
+        </div>
 
-        {stats.activeSeason ? (
-          <>
-            {countdown && (
-              <p className="muted" style={{ fontSize: 13, marginTop: -4, marginBottom: 12 }}>
-                {countdown.label}
-                {countdown.kind === "no-end-set" && (
-                  <>
-                    {" - "}
-                    <a href={`/seasons/${stats.activeSeason.id}#end-date`}>Set an end date</a>
-                  </>
-                )}
-              </p>
-            )}
-            <div className="grid grid-3">
-              <div className="stat"><div className="label">Active season</div><div className="value" style={{ fontSize: 20 }}>{stats.activeSeason.name}</div></div>
-              <div className="stat"><div className="label">Divisions</div><div className="value">{stats.activeSeason.divisionCount}</div></div>
-              <div className="stat"><div className="label">Matches confirmed</div><div className="value">{stats.confirmedPairings}</div></div>
-            </div>
-            <div className="grid grid-2" style={{ marginTop: 16 }}>
-              <div className="stat"><div className="label">Players (total)</div><div className="value">{stats.totalPlayers}</div></div>
-              <div className="stat"><div className="label">Disputed matches</div><div className="value">{stats.disputedPairings}</div></div>
-            </div>
-          </>
-        ) : (
-          <div className="card">
-            <strong>No active season.</strong>
-            <p className="muted">Head to <a href="/admin/seasons">Seasons</a> to start one.</p>
-          </div>
-        )}
+        <h3 style={{ margin: "20px 0 6px" }}>Needs attention</h3>
+        <div className="card" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          {attention.length === 0 ? (
+            <span className="muted">Nothing waiting on you.</span>
+          ) : (
+            attention.map((item) => (
+              <div key={item.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, minHeight: 44 }}>
+                <span>{item.text}</span>
+                <Link href={item.href} style={{ marginLeft: "auto" }}>
+                  {item.actionLabel}
+                </Link>
+              </div>
+            ))
+          )}
+        </div>
+
+        <h3 style={{ margin: "20px 0 6px" }}>Find a player or division</h3>
+        <AdminFinder />
+
+        <p className="muted" style={{ fontSize: 13, marginTop: 16 }}>
+          {facts.join(", ")}
+        </p>
       </main>
     </>
   );

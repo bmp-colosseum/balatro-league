@@ -1,7 +1,7 @@
 // Single source of truth for navigation links, shared by the public nav
-// (SiteNav), the admin nav (AdminNav), and the ⌘K command palette — so the three
-// surfaces never drift (same labels, same destinations). Plain data, importable
-// from both server components and the client palette.
+// (SiteNav), the admin nav (AdminNav), and the command palette -- so the
+// three surfaces never drift (same labels, same destinations). Plain data,
+// importable from both server components and the client palette.
 
 export interface NavLink {
   href: string;
@@ -9,7 +9,7 @@ export interface NavLink {
   exact?: boolean;
 }
 
-// Public primary nav — shown to everyone. (Join / My profile / Admin are
+// Public primary nav -- shown to everyone. (Join / My profile / Admin are
 // appended conditionally by SiteNav; they aren't part of the always-on set.)
 // "Players" is a sign-in wall for a logged-out visitor (the page itself
 // redirects to /auth/signin), so SiteNav drops it from the rendered nav for
@@ -32,47 +32,49 @@ export const PRIMARY_LINKS: NavLink[] = [
 
 export interface AdminNavLink extends NavLink {
   devOpsOnly?: boolean;
-  // Tucked behind the "System" dropdown in the admin nav (rarely-touched
-  // settings / devops tools) rather than the always-visible primary row.
-  system?: boolean;
-  // Sub-links rendered under this entry via the same disclosure mechanism
-  // the "System" dropdown already uses (AdminNav / AdminMobileMenu) -- a
-  // group link is a dropdown trigger, not its own destination, so its own
-  // `href` is a nominal anchor only (used for the active-state check) and
-  // is never itself navigated to.
+  // Extra path prefixes that count as this link for the active-state check
+  // (pages that pass a different activePath than their own href).
+  alsoMatches?: string[];
+  // The pages of a section. A section is a plain link in the top row that goes
+  // to its first child the viewer may see, and its children show in a second
+  // row while you are inside it. Never a dropdown. The section's own `href`
+  // is the first child's href (the command palette and the active-state check
+  // use the children, not the section).
   children?: AdminNavLink[];
 }
 
-// Five top-level admin nav groups plus System, replacing the previous flat
-// 29-link / "System" dropdown layout (see
-// .claude/knowledge/ux-audit/01-findings.md, "Admin: proposed information
-// architecture"). Once-a-season pages (Seasons, Signups, Divisions,
-// Standings Preview, Season end, Winners, Season Audit, Role audit, Play
-// Times) are intentionally NOT linked here anymore -- they move into the
-// Season Tools hub page's own checklist (see
-// web/app/admin/season-tools/page.tsx) instead of the nav. Season Audit,
-// Role audit and Play Times stay in System too (see below) since they were
-// never explicitly reassigned a new nav home; they're reachable both ways.
+// Six sections, flat: Home, Season, Matches, Messages, Settings, System.
+// See web/lib/nav-active-core.ts for how the current page picks exactly one
+// section and one child.
 export const ADMIN_LINKS: AdminNavLink[] = [
-  { href: "/admin", label: "Inbox", exact: true },
+  { href: "/admin", label: "Home", exact: true },
+  {
+    href: "/admin/season-tools",
+    label: "Season",
+    children: [
+      { href: "/admin/season-tools", label: "Checklist" },
+      { href: "/admin/signups", label: "Signups" },
+      { href: "/admin/seasons", label: "Seasons" },
+      { href: "/admin/divisions", label: "Divisions" },
+      { href: "/admin/standings-preview", label: "Standings preview" },
+    ],
+  },
   {
     href: "/admin/matches",
     label: "Matches",
     children: [
-      { href: "/admin/matches", label: "Matches" },
-      { href: "/admin/divisions", label: "Divisions" },
-      { href: "/admin/schedule-audit", label: "Data Audit" },
+      { href: "/admin/matches", label: "All matches" },
+      { href: "/admin/schedule-audit", label: "Schedule check" },
       { href: "/admin/participation", label: "Participation" },
-      { href: "/admin/whats-at-stake", label: "At Stake" },
+      { href: "/admin/whats-at-stake", label: "At stake" },
     ],
   },
-  { href: "/admin/messages", label: "Messages" },
-  { href: "/admin/season-tools", label: "Season tools" },
+  { href: "/admin/messages", label: "Messages", alsoMatches: ["/admin/transcripts"] },
   {
     href: "/admin/settings",
     label: "Settings",
     children: [
-      { href: "/admin/settings", label: "Settings", devOpsOnly: true },
+      { href: "/admin/settings", label: "Site settings", devOpsOnly: true },
       { href: "/admin/config", label: "Config" },
       { href: "/admin/traits", label: "Traits" },
       { href: "/admin/deck-bans", label: "Deck Bans" },
@@ -81,19 +83,23 @@ export const ADMIN_LINKS: AdminNavLink[] = [
       { href: "/admin/mmr", label: "MMR" },
     ],
   },
-  // ── System group (behind the "System" dropdown), devops-only mechanism unchanged ──
   {
     href: "/admin/activity",
     label: "System",
-    system: true,
     children: [
       { href: "/admin/activity", label: "Activity" },
-      { href: "/admin/play-times", label: "Play Times" },
+      { href: "/admin/play-times", label: "Play times" },
       { href: "/admin/ops", label: "Ops", devOpsOnly: true },
       { href: "/admin/host", label: "Host" },
-      { href: "/admin/roles", label: "Role audit" },
-      { href: "/admin/audit", label: "Action log" },
-      { href: "/admin/season-audit", label: "Season Audit" },
+      { href: "/admin/roles", label: "Role check" },
+      { href: "/admin/audit", label: "Admin log" },
+      { href: "/admin/season-audit", label: "Season check" },
     ],
   },
 ];
+
+// Where a top-row link goes: itself, or its first child the viewer may see.
+export function sectionTarget(link: AdminNavLink, visible: (l: AdminNavLink) => boolean): string | null {
+  if (!link.children || link.children.length === 0) return visible(link) ? link.href : null;
+  return link.children.find(visible)?.href ?? null;
+}

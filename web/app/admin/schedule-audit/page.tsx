@@ -21,7 +21,7 @@ export default async function ScheduleAuditPage() {
       <AdminNav activePath="/admin/schedule-audit" />
       <main>
         <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-          <h2 style={{ margin: 0 }}>🔍 Data audit</h2>
+          <h2 style={{ margin: 0 }}>Schedule check</h2>
           {audit !== "NO_SEASON" && (
             <span className="muted" style={{ fontSize: 13 }}>{audit.seasonLabel}</span>
           )}

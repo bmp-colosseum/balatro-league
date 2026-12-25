@@ -41,10 +41,9 @@ const AUTHED_PAGES: Item[] = [
 // Mirror the admin nav (minus devOps-only links the palette can't gate without
 // extra context), plus the one WIP draft page that lives only here ("How to
 // play" moved to PUBLIC_PAGES above, pointing at the public /join anchor). Nav
-// entries can be a group (Matches, Messages, Settings, System -- a dropdown
-// with `children`, not itself a destination) or a plain link (Inbox, Season
-// tools); flatten groups to their children so every individual admin page
-// stays searchable here, same as before the nav regroup.
+// entries can be a section with `children` (Season, Matches, Settings, System)
+// or a plain link (Home, Messages); sections flatten to their children so every
+// individual admin page stays searchable here.
 const ADMIN_PAGES: Item[] = [
   ...ADMIN_LINKS.flatMap((l) =>
     l.children && l.children.length > 0

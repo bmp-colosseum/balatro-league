@@ -45,23 +45,25 @@ test("site header is a single row at 390px", async ({ page }) => {
   expect(box?.height, "header should collapse to one row below 640px").toBeLessThan(100);
 });
 
-// AdminNav gets the same treatment: every admin link (main + system) is
-// reachable from one labelled "Admin menu" trigger below 640px -- nothing
-// hidden, per MJ's "every admin page is necessary".
-test("admin nav folds every link into one Admin menu trigger at 390px", async ({ page }) => {
+// AdminNav is two flat rows (sections, then the pages of the section you are
+// in), each scrolling sideways inside its own strip. The page body must never
+// scroll sideways, and every admin page is two taps away.
+test("admin nav is two flat rows at 390px with no sideways page scroll", async ({ page }) => {
   await page.request.post("/api/test-auth", { data: { discordId: "e2e-owner", name: "E2E Admin" } });
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto("/admin", { waitUntil: "networkidle" });
   await page.waitForTimeout(150);
-  const trigger = page.getByRole("button", { name: /^Admin menu$/ });
-  await expect(trigger).toBeVisible();
-  await trigger.click();
-  // Inbox + the Matches / Messages / Settings groups' children (main) and
-  // the System group's children (Activity ... Transcripts). Rules & Settings
-  // and Ops are devOps-gated and not visible to a plain test-auth owner
-  // without that binding.
-  await expect(page.getByRole("menuitem", { name: "Inbox" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Messages" })).toBeVisible();
+  const sections = page.getByRole("navigation", { name: "Admin sections" });
+  await expect(sections.getByRole("link", { name: "Home" })).toBeVisible();
+  await expect(sections.getByRole("link", { name: "Season" })).toBeVisible();
+  await expect(sections.getByRole("link", { name: /^Messages/ })).toBeVisible();
+  // Tap into a section: its pages show in the second row.
+  await sections.getByRole("link", { name: "Season" }).click();
+  const seasonPages = page.getByRole("navigation", { name: "Season pages" });
+  await expect(seasonPages.getByRole("link", { name: "Checklist" })).toBeVisible();
+  await expect(seasonPages.getByRole("link", { name: "Signups" })).toBeAttached();
+  const overflows = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(overflows).toBe(false);
 });
 
 // Visible tap targets under the 44px floor (standings/players/stats tables,

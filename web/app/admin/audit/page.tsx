@@ -120,7 +120,7 @@ export default async function AdminAuditPage({
       <SiteNav activePath="/admin" />
       <AdminNav activePath="/admin/audit" />
       <main>
-        <h2>📜 Audit log</h2>
+        <h2>Admin log</h2>
         <p className="muted">
           Append-only log of admin actions + key system events. Filters are GET params, so
           you can bookmark / share a specific view.

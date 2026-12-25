@@ -108,7 +108,7 @@ export default async function SeasonAuditPage({
       <SiteNav activePath="/admin" />
       <AdminNav activePath="/admin/season-audit" />
       <main>
-        <h2>Season audit</h2>
+        <h2>Season check</h2>
         <p className="muted">
           Checks that an ended season was closed out properly -- no open matches, ties resolved, champions
           recorded, final ranks consistent with the standings, Discord leftovers cleaned. A finding is shown
