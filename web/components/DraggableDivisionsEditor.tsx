@@ -21,7 +21,13 @@
 import Link from "next/link";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { generateSchedule, scheduleDegree } from "@/lib/schedule";
-import { moveDivisionMember, moveDivisionMemberToPosition, setPlayerHiddenMmr } from "@/app/admin/seasons/actions";
+import {
+  moveDivisionMembers,
+  moveDivisionMemberToPosition,
+  setPlayerHiddenMmr,
+  type EditorMoveResult,
+} from "@/app/admin/seasons/actions";
+import { planBulkMove } from "@/lib/move-division-members-core";
 import { addExistingPlayerToDivision, addLatePlayerToDivision, deleteDivision } from "@/app/admin/seasons/actions";
 import { PlayerSearch, type PlayerOption } from "@/components/PlayerSearch";
 import { addDivisionToTier } from "@/app/admin/seasons/actions";
@@ -126,7 +132,29 @@ function bmpTierColor(tier: string | null): string {
 
 // Shared column template for the member header + rows so they line up.
 // handle | Player | MMR | Last season | BMP·peak (cur tier · peak tier) | Finish | Move
-const COLS = "14px minmax(80px, 1.1fr) 52px minmax(108px, 1.3fr) minmax(168px, 1.9fr) 42px 84px";
+// (the first column holds the tick box). On phones the .dd-cols rule in the
+// editor's style block swaps in a shorter template and hides MMR, BMP and Finish.
+const COLS = "26px minmax(80px, 1.1fr) 52px minmax(108px, 1.3fr) minmax(168px, 1.9fr) 42px 100px";
+
+// The last move, so "Undo" survives the editor remounting after each save.
+// Browser-only; keyed by season.
+type UndoStep =
+  | { kind: "position"; playerId: string; divisionId: string; index: number }
+  | { kind: "bulk"; divisionId: string; playerIds: string[] };
+interface UndoRecord {
+  single: boolean;
+  steps: UndoStep[];
+}
+const lastMoveBySeason = new Map<string, UndoRecord>();
+function readLastMove(seasonId: string): UndoRecord | null {
+  if (typeof window === "undefined") return null;
+  return lastMoveBySeason.get(seasonId) ?? null;
+}
+function writeLastMove(seasonId: string, rec: UndoRecord | null): void {
+  if (typeof window === "undefined") return;
+  if (rec && rec.steps.length > 0) lastMoveBySeason.set(seasonId, rec);
+  else lastMoveBySeason.delete(seasonId);
+}
 
 export function DraggableDivisionsEditor({
   seasonId,
@@ -155,6 +183,11 @@ export function DraggableDivisionsEditor({
   // Save-status confirmation so an arranger can see their drags + MMR edits stuck.
   const [everSaved, setEverSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Plain-words reason when the server refuses a move (live season, player gone...).
+  const [moveNote, setMoveNote] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkTarget, setBulkTarget] = useState("");
+  const [lastMove, setLastMove] = useState<UndoRecord | null>(() => readLastMove(seasonId));
   const divRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
   // Row refs keyed by `${divisionId}:${memberId}` so we can recover
   // both the per-row rect AND its position within the division
@@ -172,6 +205,8 @@ export function DraggableDivisionsEditor({
   };
 
   const onRowPointerDown = (e: React.PointerEvent, playerId: string, sourceDivId: string) => {
+    // Touch never drags (it would block page scrolling): tick + Move instead.
+    if (e.pointerType === "touch") return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     pending.current = { playerId, sourceDivId, x: e.clientX, y: e.clientY };
   };
@@ -221,8 +256,6 @@ export function DraggableDivisionsEditor({
       if (!landed) foundIndex = divMembers.length;
     }
     if (foundIndex !== hoverIndex) setHoverIndex(foundIndex);
-
-    if (e.pointerType === "touch") e.preventDefault();
   };
 
   const finishDrag = () => {
@@ -264,6 +297,14 @@ export function DraggableDivisionsEditor({
     }
 
     const prevMembers = members;
+    const fromIndex = members
+      .filter((m) => m.divisionId === sourceMember.divisionId)
+      .sort((a, b) => a.draftOrder - b.draftOrder)
+      .findIndex((m) => m.playerId === playerId);
+    const undoRec: UndoRecord = {
+      single: true,
+      steps: [{ kind: "position", playerId, divisionId: sourceMember.divisionId, index: fromIndex }],
+    };
     const newTargetOrder = [
       ...targetMembers.slice(0, insertAt),
       sourceMember,
@@ -294,9 +335,17 @@ export function DraggableDivisionsEditor({
         fd.append("playerId", playerId);
         fd.append("targetDivisionId", targetDivId);
         fd.append("targetIndex", String(insertAt));
-        await moveDivisionMemberToPosition(fd);
+        const res = await moveDivisionMemberToPosition(fd);
+        if (!res.ok) {
+          setMembers(prevMembers);
+          setMoveNote(res.error);
+          return;
+        }
         setSaveError(null);
+        setMoveNote(null);
         setEverSaved(true);
+        writeLastMove(seasonId, undoRec);
+        setLastMove(undoRec);
       } catch (err) {
         console.warn("[draggable-divisions] move failed, reverting:", err);
         setSaveError("move didn't save");
@@ -311,6 +360,136 @@ export function DraggableDivisionsEditor({
     setHoverIndex(null);
     pending.current = null;
   };
+
+  // Move one or many players to the END of a division. One server call; the
+  // optimistic update mirrors what the server does (planBulkMove is shared).
+  const moveMany = (playerIds: string[], targetDivId: string) => {
+    const divOrder = divisions.map((d) => d.id);
+    const asPlan = members.map((m) => ({ playerId: m.playerId, divisionId: m.divisionId, draftOrder: m.draftOrder, joinedAt: 0 }));
+    const plan = planBulkMove(asPlan, playerIds, targetDivId, divOrder);
+    if (plan.moves.length === 0) return;
+    const prevMembers = members;
+    const steps: UndoStep[] = [];
+    if (plan.moves.length === 1) {
+      const mv = plan.moves[0]!;
+      const idx = members
+        .filter((m) => m.divisionId === mv.fromDivisionId)
+        .sort((a, b) => a.draftOrder - b.draftOrder)
+        .findIndex((m) => m.playerId === mv.playerId);
+      steps.push({ kind: "position", playerId: mv.playerId, divisionId: mv.fromDivisionId, index: idx });
+    } else {
+      const byFrom = new Map<string, string[]>();
+      for (const mv of plan.moves) byFrom.set(mv.fromDivisionId, [...(byFrom.get(mv.fromDivisionId) ?? []), mv.playerId]);
+      for (const [divisionId, ids] of byFrom) steps.push({ kind: "bulk", divisionId, playerIds: ids });
+    }
+    const undoRec: UndoRecord = { single: plan.moves.length === 1, steps };
+    const newOrder = new Map<string, number>();
+    for (const r of plan.reorders) newOrder.set(r.playerId, r.draftOrder);
+    for (const mv of plan.moves) newOrder.set(mv.playerId, mv.draftOrder);
+    const movedIds = new Set(plan.moves.map((mv) => mv.playerId));
+    setMembers(
+      members.map((m) =>
+        movedIds.has(m.playerId)
+          ? { ...m, divisionId: targetDivId, draftOrder: newOrder.get(m.playerId) ?? m.draftOrder }
+          : newOrder.has(m.playerId)
+            ? { ...m, draftOrder: newOrder.get(m.playerId)! }
+            : m,
+      ),
+    );
+    setSelected(new Set());
+    setBulkTarget("");
+    startTransition(async () => {
+      try {
+        const fd = new FormData();
+        fd.append("seasonId", seasonId);
+        fd.append("targetDivisionId", targetDivId);
+        for (const mv of plan.moves) fd.append("playerId", mv.playerId);
+        const res = await moveDivisionMembers(fd);
+        if (!res.ok) {
+          setMembers(prevMembers);
+          setMoveNote(res.error);
+          return;
+        }
+        setSaveError(null);
+        setMoveNote(null);
+        setEverSaved(true);
+        writeLastMove(seasonId, undoRec);
+        setLastMove(undoRec);
+      } catch (err) {
+        console.warn("[draggable-divisions] bulk move failed, reverting:", err);
+        setSaveError("move didn't save");
+        setMembers(prevMembers);
+      }
+    });
+  };
+
+  // Undo the last move by replaying the saved steps through the same actions,
+  // one at a time, stopping at the first refusal (the rest stay undoable).
+  const undoLastMove = () => {
+    const rec = lastMove;
+    if (!rec) return;
+    startTransition(async () => {
+      let remaining = rec.steps;
+      try {
+        while (remaining.length > 0) {
+          const step = remaining[0]!;
+          const fd = new FormData();
+          fd.append("seasonId", seasonId);
+          let res: EditorMoveResult;
+          if (step.kind === "position") {
+            fd.append("playerId", step.playerId);
+            fd.append("targetDivisionId", step.divisionId);
+            fd.append("targetIndex", String(step.index));
+            res = await moveDivisionMemberToPosition(fd);
+          } else {
+            fd.append("targetDivisionId", step.divisionId);
+            for (const id of step.playerIds) fd.append("playerId", id);
+            res = await moveDivisionMembers(fd);
+          }
+          if (!res.ok) {
+            const rest: UndoRecord = { single: rec.single, steps: remaining };
+            writeLastMove(seasonId, rest);
+            setLastMove(rest);
+            setMoveNote(`Undo stopped: ${res.error}`);
+            return;
+          }
+          remaining = remaining.slice(1);
+          writeLastMove(seasonId, { single: rec.single, steps: remaining });
+        }
+        setLastMove(null);
+        setMoveNote(null);
+        setSaveError(null);
+        setEverSaved(true);
+      } catch (err) {
+        console.warn("[draggable-divisions] undo failed:", err);
+        const rest: UndoRecord = { single: rec.single, steps: remaining };
+        writeLastMove(seasonId, rest);
+        setLastMove(rest);
+        setSaveError("undo didn't save");
+      }
+    });
+  };
+
+  const toggleSelected = (playerId: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(playerId)) next.delete(playerId);
+      else next.add(playerId);
+      return next;
+    });
+
+  // Select all / clear one division's ticks.
+  const toggleDivision = (divId: string) =>
+    setSelected((prev) => {
+      const ids = members.filter((m) => m.divisionId === divId).map((m) => m.playerId);
+      const allOn = ids.length > 0 && ids.every((id) => prev.has(id));
+      const next = new Set(prev);
+      for (const id of ids) {
+        if (allOn) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
 
   // Inline hidden-MMR edit: optimistic local update + persist. Blank clears it.
   const saveMmr = (playerId: string, raw: string) => {
@@ -376,13 +555,19 @@ export function DraggableDivisionsEditor({
       onPointerLeave={finishDrag}
       onPointerCancel={cancelDrag}
     >
-      {/* The per-row move dropdown is a keyboard/SR fallback for the drag.
-          Hide it until the row is hovered or the control is focused so it
-          stops cluttering every row; always show it on touch (no hover). */}
+      {/* Row columns live here so the phone layout can swap them: below 640px
+          a row shows tick box, name, last season and the move dropdown only. */}
       <style>{`
-        .dd-move { opacity: 0; transition: opacity 120ms; }
-        .dd-row:hover .dd-move, .dd-move:focus { opacity: 1; }
-        @media (hover: none) { .dd-move { opacity: 1; } }
+        .dd-cols { display: grid; grid-template-columns: ${COLS}; }
+        .dd-tick { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+        @media (max-width: 639px) {
+          .dd-cols { grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.2fr) 104px; }
+          .dd-hide-sm { display: none !important; }
+          .dd-row { min-height: 44px; }
+          .dd-tick { min-height: 44px; min-width: 36px; }
+          .dd-move { min-height: 44px; }
+          .dd-bar button, .dd-bar select, .dd-undo { min-height: 44px; }
+        }
       `}</style>
       {/* Save-status confirmation — drags + MMR edits persist automatically;
           this is the proof they stuck. */}
@@ -396,7 +581,8 @@ export function DraggableDivisionsEditor({
           alignItems: "center",
           gap: 12,
           fontSize: 12,
-          height: 20,
+          minHeight: 20,
+          flexWrap: "wrap",
           marginBottom: 4,
         }}
       >
@@ -404,6 +590,22 @@ export function DraggableDivisionsEditor({
           <input type="checkbox" checked={showSchedules} onChange={(e) => setShowSchedules(e.target.checked)} />
           📅 Show schedules
         </label>
+        {lastMove && (
+          <button
+            type="button"
+            className="link-action dd-undo"
+            disabled={isPending}
+            onClick={undoLastMove}
+            title={
+              lastMove.single
+                ? "Put the last player back where they were"
+                : "Put the last players back at the end of their old divisions"
+            }
+            style={{ color: "var(--info)" }}
+          >
+            Undo
+          </button>
+        )}
         {saveError ? (
           <span style={{ color: "var(--danger)" }}>⚠ {saveError} — refresh and retry</span>
         ) : isPending ? (
@@ -414,6 +616,11 @@ export function DraggableDivisionsEditor({
           <span className="muted" style={{ fontSize: 11 }}>Changes save automatically</span>
         )}
       </div>
+      {moveNote && (
+        <div className="flash error" role="alert">
+          {moveNote}
+        </div>
+      )}
       {tiers.map((tier) => {
         const tierDivs = divisions.filter((d) => d.tierId === tier.id);
         const tierMemberCount = tierDivs.reduce((sum, d) => sum + (byDivision.get(d.id)?.length ?? 0), 0);
@@ -441,7 +648,7 @@ export function DraggableDivisionsEditor({
                 </Button>
               </form>
             </h4>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(580px, 1fr))", gap: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(580px, 100%), 1fr))", gap: 8 }}>
               {tierDivs.map((d) => {
                 const divMembers = byDivision.get(d.id) ?? [];
                 const isDropTarget = hoverDivId === d.id && dragPlayerId !== null;
@@ -469,6 +676,17 @@ export function DraggableDivisionsEditor({
                       <strong>
                         <Link href={`/divisions/${d.id}`} style={{ textDecoration: "none" }}><RarityText position={tier.position}>{d.name}</RarityText></Link>
                       </strong>
+                      {divMembers.length > 0 && (
+                        <button
+                          type="button"
+                          className="link-action"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={() => toggleDivision(d.id)}
+                          style={{ color: "var(--info)", fontSize: 11 }}
+                        >
+                          {divMembers.every((m) => selected.has(m.playerId)) ? "Clear" : "Select all"}
+                        </button>
+                      )}
                       <span className="muted" style={{ fontSize: 11, marginLeft: "auto" }}>
                         {divMembers.length} member{divMembers.length === 1 ? "" : "s"}
                       </span>
@@ -497,15 +715,15 @@ export function DraggableDivisionsEditor({
                       <div style={{ marginTop: 4 }}>
                         {/* Column headers */}
                         <div
-                          className="muted"
-                          style={{ display: "grid", gridTemplateColumns: COLS, gap: 8, fontSize: 10, padding: "0 4px 3px", borderBottom: "1px solid var(--border)" }}
+                          className="muted dd-cols"
+                          style={{ gap: 8, fontSize: 10, padding: "0 4px 3px", borderBottom: "1px solid var(--border)" }}
                         >
                           <span />
                           <span>Player</span>
-                          <span style={{ textAlign: "right" }} title="Hidden league MMR">MMR</span>
+                          <span className="dd-hide-sm" style={{ textAlign: "right" }} title="Hidden league MMR">MMR</span>
                           <span>Last season</span>
-                          <span title="balatromp ranked MMR (current) · all-time peak">BMP · peak</span>
-                          <span style={{ textAlign: "right" }} title="Overall finish last season (1 = top across all divisions)">Finish</span>
+                          <span className="dd-hide-sm" title="balatromp ranked MMR (current) · all-time peak">BMP · peak</span>
+                          <span className="dd-hide-sm" style={{ textAlign: "right" }} title="Overall finish last season (1 = top across all divisions)">Finish</span>
                           <span>Move</span>
                         </div>
                         {divMembers.map((m, idx) => {
@@ -514,25 +732,29 @@ export function DraggableDivisionsEditor({
                           return (
                             <div key={m.id}>
                             <div
-                              className="dd-row"
+                              className="dd-row dd-cols"
                               ref={(el) => { rowRefs.current.set(`${d.id}:${m.id}`, el); }}
                               onPointerDown={(e) => onRowPointerDown(e, m.playerId, d.id)}
                               style={{
-                                display: "grid",
-                                gridTemplateColumns: COLS,
                                 alignItems: "center",
                                 gap: 8,
                                 padding: "4px",
                                 cursor: isDragged ? "grabbing" : "grab",
                                 opacity: isDragged ? 0.4 : 1,
-                                touchAction: "none",
                                 userSelect: "none",
                                 fontSize: 12,
                                 borderRadius: 3,
                                 borderTop: showLineAbove ? "2px solid #76c7ff" : "2px solid transparent",
                               }}
                             >
-                              <span style={{ color: "var(--muted)" }} title="Drag to move">⋮⋮</span>
+                              <label className="dd-tick" onPointerDown={(e) => e.stopPropagation()} title="Tick to move several players at once">
+                                <input
+                                  type="checkbox"
+                                  checked={selected.has(m.playerId)}
+                                  onChange={() => toggleSelected(m.playerId)}
+                                  aria-label={`Select ${m.playerName}`}
+                                />
+                              </label>
                               <div style={{ display: "grid", minWidth: 0 }}>
                                 <Link
                                   href={`/profile/${m.playerId}`}
@@ -545,6 +767,7 @@ export function DraggableDivisionsEditor({
                               </div>
                               <input
                                 type="number"
+                                className="dd-hide-sm"
                                 title="Hidden league MMR — edit to set (moving a player never changes it)"
                                 value={m.hiddenMmr ?? ""}
                                 onPointerDown={(e) => e.stopPropagation()}
@@ -595,6 +818,7 @@ export function DraggableDivisionsEditor({
                                 <FloorWarn member={m} currentGlobalIndex={d.globalIndex} />
                               </span>
                               <span
+                                className="dd-hide-sm"
                                 title={`BMP ranked MMR (current)${m.bmpTier ? ` ${m.bmpTier}` : ""} · all-time peak ${m.bmpPeak != null ? `${m.bmpPeak} ${bmpMmrToTier(m.bmpPeak)}${m.bmpPeakSeason ? ` (BMP ${m.bmpPeakSeason})` : ""}` : "—"}`}
                                 style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
                               >
@@ -610,32 +834,18 @@ export function DraggableDivisionsEditor({
                                   </span>
                                 )}
                               </span>
-                              <span title="Overall finish last season (across all divisions)" style={{ fontSize: 11, textAlign: "right", color: m.priorRank == null ? "var(--muted)" : "var(--text)" }}>
+                              <span className="dd-hide-sm" title="Overall finish last season (across all divisions)" style={{ fontSize: 11, textAlign: "right", color: m.priorRank == null ? "var(--muted)" : "var(--text)" }}>
                                 {m.priorRank == null ? "—" : `#${m.priorRank}`}
                               </span>
                               <select
-                                title="Move to another division"
+                                className="dd-move"
+                                title="Move to the end of another division"
                                 onPointerDown={(e) => e.stopPropagation()}
-                                onChange={async (e) => {
+                                onChange={(e) => {
                                   const targetDivisionId = e.currentTarget.value;
-                                  if (!targetDivisionId) return;
-                                  const prev = members;
-                                  setMembers(members.map((mm) => mm.playerId === m.playerId ? { ...mm, divisionId: targetDivisionId } : mm));
-                                  startTransition(async () => {
-                                    try {
-                                      const fd = new FormData();
-                                      fd.append("seasonId", seasonId);
-                                      fd.append("playerId", m.playerId);
-                                      fd.append("targetDivisionId", targetDivisionId);
-                                      await moveDivisionMember(fd);
-                                      setSaveError(null);
-                                      setEverSaved(true);
-                                    } catch {
-                                      setSaveError("move didn't save");
-                                      setMembers(prev);
-                                    }
-                                  });
                                   e.currentTarget.value = "";
+                                  if (!targetDivisionId) return;
+                                  moveMany([m.playerId], targetDivisionId);
                                 }}
                                 defaultValue=""
                                 style={{ width: "100%", fontSize: 11, padding: "1px 2px" }}
@@ -674,6 +884,49 @@ export function DraggableDivisionsEditor({
           </div>
         );
       })}
+      {selected.size > 0 && (
+        <>
+          <div style={{ height: 72 }} />
+          <div
+            className="dd-bar"
+            style={{
+              position: "fixed",
+              left: 0,
+              right: 0,
+              bottom: 0,
+              zIndex: 20,
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 8,
+              padding: "8px 12px",
+              background: "var(--surface)",
+              borderTop: "1px solid var(--border)",
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <strong>{selected.size} selected</strong>
+            <select
+              aria-label="Move the selected players to"
+              value={bulkTarget}
+              onChange={(e) => setBulkTarget(e.target.value)}
+              style={{ fontSize: 13, padding: "4px 6px", maxWidth: "50vw" }}
+            >
+              <option value="" disabled>Move to...</option>
+              {divisions.map((dv) => (
+                <option key={dv.id} value={dv.id}>{dv.name}</option>
+              ))}
+            </select>
+            <Button type="button" disabled={bulkTarget === "" || isPending} onClick={() => moveMany([...selected], bulkTarget)}>
+              Move
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => { setSelected(new Set()); setBulkTarget(""); }}>
+              Clear
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

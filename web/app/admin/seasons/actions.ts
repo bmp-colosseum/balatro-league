@@ -1234,28 +1234,34 @@ export async function addExistingPlayerToDivision(formData: FormData) {
 // Refuses on active/ended seasons — draft ordering doesn't matter
 // once play has started, and we don't want to surprise admins by
 // accepting moves whose effect would be silently invisible.
-export async function moveDivisionMemberToPosition(formData: FormData) {
+export type EditorMoveResult = { ok: true } | { ok: false; error: string };
+
+export async function moveDivisionMemberToPosition(formData: FormData): Promise<EditorMoveResult> {
   const { user } = await requireAdmin();
   const seasonId = String(formData.get("seasonId") ?? "");
   const playerId = String(formData.get("playerId") ?? "");
   const targetDivisionId = String(formData.get("targetDivisionId") ?? "");
   const targetIndexRaw = parseInt(String(formData.get("targetIndex") ?? ""), 10);
-  if (!seasonId || !playerId || !targetDivisionId || Number.isNaN(targetIndexRaw)) return;
+  if (!seasonId || !playerId || !targetDivisionId || Number.isNaN(targetIndexRaw)) {
+    return { ok: false, error: "That move was incomplete. Refresh and try again." };
+  }
 
   const season = await prisma.season.findUnique({
     where: { id: seasonId },
     select: { id: true, isActive: true, endedAt: true },
   });
-  if (!season) redirect("/admin/seasons?err=season-not-found");
-  if (season!.isActive || season!.endedAt) {
-    redirect(`/seasons/${seasonId}?err=${encodeURIComponent("Can't reorder players in an active or ended season — only during draft.")}`);
+  if (!season) return { ok: false, error: "Season not found." };
+  if (season.isActive || season.endedAt) {
+    return { ok: false, error: "This season is live or ended, so players can't be moved here." };
   }
 
   const targetDivision = await prisma.division.findUnique({
     where: { id: targetDivisionId },
     select: { id: true, seasonId: true, name: true, discordRoleId: true },
   });
-  if (!targetDivision || targetDivision.seasonId !== seasonId) return;
+  if (!targetDivision || targetDivision.seasonId !== seasonId) {
+    return { ok: false, error: "That division is gone. Refresh the page." };
+  }
 
   const moving = await prisma.divisionMember.findFirst({
     where: { playerId, division: { seasonId } },
@@ -1264,7 +1270,7 @@ export async function moveDivisionMemberToPosition(formData: FormData) {
       player: { select: { id: true, discordId: true, displayName: true } },
     },
   });
-  if (!moving) return;
+  if (!moving) return { ok: false, error: "That player is no longer in this season. Refresh the page." };
 
   const isCrossDivision = moving.divisionId !== targetDivision.id;
 
@@ -1354,6 +1360,44 @@ export async function moveDivisionMemberToPosition(formData: FormData) {
   });
 
   revalidatePath(`/seasons/${seasonId}`);
+  return { ok: true };
+}
+
+// Move one or many players to the END of a division (draft seasons only).
+// formData: seasonId, targetDivisionId, playerId (repeatable).
+export async function moveDivisionMembers(formData: FormData): Promise<EditorMoveResult> {
+  const { user } = await requireAdmin();
+  const seasonId = String(formData.get("seasonId") ?? "");
+  const targetDivisionId = String(formData.get("targetDivisionId") ?? "");
+  const playerIds = formData.getAll("playerId").map(String).filter(Boolean);
+  if (!seasonId || !targetDivisionId) return { ok: false, error: "That move was incomplete. Refresh and try again." };
+
+  const { moveMembersToDivision } = await import("@/lib/move-division-members");
+  const { describeMove } = await import("@/lib/move-division-members-core");
+  const res = await moveMembersToDivision({ seasonId, playerIds, targetDivisionId });
+  if (!res.ok) return res;
+
+  if (res.moved.length > 0) {
+    recordAudit({
+      actor: actorFromAdminUser(user),
+      action: "division.move-members",
+      targetType: "Division",
+      targetId: targetDivisionId,
+      summary: describeMove(res.moved.length, res.targetName),
+      metadata: {
+        seasonId,
+        toDivisionId: targetDivisionId,
+        players: res.moved.map((p) => ({
+          playerId: p.playerId,
+          name: p.displayName,
+          fromDivisionId: p.fromDivisionId,
+          fromDivision: p.fromDivisionName,
+        })),
+      },
+    });
+  }
+  revalidatePath(`/seasons/${seasonId}`);
+  return { ok: true };
 }
 
 export async function moveDivisionMember(formData: FormData) {
