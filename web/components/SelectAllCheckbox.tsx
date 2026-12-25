@@ -16,7 +16,7 @@ export function SelectAllCheckbox({ formId, label }: { formId: string; label: st
     });
   }
   return (
-    <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+    <label className="min-h-11 sm:min-h-0" style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6, fontSize: 12 }}>
       <input type="checkbox" onChange={(e) => toggle(e.currentTarget.checked)} />
       {label}
     </label>

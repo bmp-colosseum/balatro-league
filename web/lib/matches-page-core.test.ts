@@ -11,6 +11,12 @@ import {
   filterMatchRows,
   groupMatchRows,
   resolveSeasonId,
+  statusTabCounts,
+  buildFilterQuery,
+  isActionableSuggestion,
+  STATUS_TABS,
+  type FilterParams,
+  type StatusFilter,
   type MatchPageRow,
   type MatchPageFilters,
   type MatchPageStatus,
@@ -73,9 +79,10 @@ describe("toPageStatus", () => {
 
 describe("parseStatusFilter / parseOlderThanDays", () => {
   it.each<{ raw: string | undefined; expected: string }>([
-    { raw: undefined, expected: "all" },
-    { raw: "", expected: "all" },
-    { raw: "bogus", expected: "all" },
+    { raw: undefined, expected: "open" },
+    { raw: "", expected: "open" },
+    { raw: "bogus", expected: "open" },
+    { raw: "open", expected: "open" },
     { raw: "pending", expected: "pending" },
     { raw: "disputed", expected: "disputed" },
     { raw: "unplayed", expected: "unplayed" },
@@ -154,8 +161,117 @@ describe("matchesStatusFilter", () => {
     { pageStatus: "UNPLAYED_SCHEDULED", filter: "unplayed", expected: true },
     { pageStatus: "RECORDED", filter: "recorded", expected: true },
     { pageStatus: "RECORDED", filter: "pending", expected: false },
+    { pageStatus: "PENDING", filter: "open", expected: true },
+    { pageStatus: "DISPUTED", filter: "open", expected: true },
+    { pageStatus: "UNPLAYED_SCHEDULED", filter: "open", expected: true },
+    { pageStatus: "RECORDED", filter: "open", expected: false },
+    { pageStatus: "RECORDED", filter: "all", expected: true },
   ])("$pageStatus vs $filter -> $expected", ({ pageStatus, filter, expected }) => {
     expect(matchesStatusFilter(pageStatus, filter)).toBe(expected);
+  });
+});
+
+describe("open default and tab counts", () => {
+  const rows = [
+    row({ matchId: "disputed-1", divisionId: "d1", pageStatus: "DISPUTED" }),
+    row({ matchId: "pending-1", divisionId: "d1", pageStatus: "PENDING", daysSinceTouch: 9 }),
+    row({ matchId: "pending-2", divisionId: "d2", pageStatus: "PENDING" }),
+    row({ matchId: "unplayed-1", divisionId: "d2", pageStatus: "UNPLAYED_SCHEDULED" }),
+    row({ matchId: "recorded-1", divisionId: "d1", pageStatus: "RECORDED" }),
+    row({ matchId: "recorded-2", divisionId: "d2", pageStatus: "RECORDED" }),
+  ];
+  const base: MatchPageFilters = { status: "open", droppedOnly: false };
+
+  it("no status in the URL filters to open matches only", () => {
+    const filters = { ...base, status: parseStatusFilter(undefined) };
+    expect(filterMatchRows(rows, filters).map((r) => r.matchId)).toEqual([
+      "disputed-1",
+      "pending-1",
+      "pending-2",
+      "unplayed-1",
+    ]);
+  });
+
+  it("an explicit all still shows recorded matches", () => {
+    const filters = { ...base, status: parseStatusFilter("all") };
+    expect(filterMatchRows(rows, filters)).toHaveLength(6);
+  });
+
+  it("counts every tab with no other filter", () => {
+    expect(statusTabCounts(rows, base)).toEqual({
+      open: 4,
+      disputed: 1,
+      pending: 2,
+      unplayed: 1,
+      recorded: 2,
+      all: 6,
+    });
+  });
+
+  it("counts respect an active division filter", () => {
+    expect(statusTabCounts(rows, { ...base, divisionId: "d1" })).toEqual({
+      open: 2,
+      disputed: 1,
+      pending: 1,
+      unplayed: 0,
+      recorded: 1,
+      all: 3,
+    });
+  });
+
+  it("counts respect the older-than filter and ignore the status passed in", () => {
+    const counts = statusTabCounts(rows, { ...base, status: "recorded", olderThanDays: 5 });
+    expect(counts.open).toBe(1);
+    expect(counts.recorded).toBe(0);
+    expect(counts.all).toBe(1);
+  });
+
+  it("each tab count equals the length of the list that tab shows", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...STATUS_TABS), fc.constantFrom<string | undefined>(undefined, "d1", "d2"), (tab, divisionId) => {
+        const filters: MatchPageFilters = { ...base, divisionId };
+        expect(statusTabCounts(rows, filters)[tab]).toBe(filterMatchRows(rows, { ...filters, status: tab }).length);
+      }),
+    );
+  });
+});
+
+describe("buildFilterQuery", () => {
+  it.each<{ name: string; params: FilterParams; override?: StatusFilter; expected: string }>([
+    { name: "nothing set", params: {}, expected: "" },
+    { name: "default status is left out", params: { status: "open" }, expected: "" },
+    { name: "junk status collapses to the default", params: { status: "bogus" }, expected: "" },
+    { name: "explicit all is kept", params: { status: "all" }, expected: "status=all" },
+    { name: "old pending link keeps working", params: { status: "pending" }, expected: "status=pending" },
+    {
+      name: "all filters survive",
+      params: { season: "s1", division: "d1", status: "recorded", olderThan: "7", dropped: "1", player: "bob" },
+      expected: "season=s1&division=d1&status=recorded&olderThan=7&dropped=1&player=bob",
+    },
+    { name: "dropped other than 1 is ignored", params: { dropped: "0" }, expected: "" },
+    { name: "tab override beats the current status", params: { status: "all", division: "d1" }, override: "open", expected: "division=d1" },
+    { name: "tab override to all", params: { division: "d1" }, override: "all", expected: "division=d1&status=all" },
+  ])("$name", ({ params, override, expected }) => {
+    expect(buildFilterQuery(params, override)).toBe(expected);
+  });
+
+  it("round-trips every status through the parser", () => {
+    for (const tab of STATUS_TABS) {
+      const qs = new URLSearchParams(buildFilterQuery({}, tab));
+      expect(parseStatusFilter(qs.get("status") ?? undefined)).toBe(tab);
+    }
+  });
+});
+
+describe("isActionableSuggestion", () => {
+  it.each<{ action: Suggestion["action"]; expected: boolean }>([
+    { action: "leave", expected: false },
+    { action: "void", expected: true },
+    { action: "forfeit-a", expected: true },
+    { action: "forfeit-b", expected: true },
+    { action: "needs-human", expected: true },
+  ])("$action -> $expected", ({ action, expected }) => {
+    expect(isActionableSuggestion({ action })).toBe(expected);
   });
 });
 

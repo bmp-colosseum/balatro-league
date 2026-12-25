@@ -1,19 +1,24 @@
 // The merged admin Matches page -- replaces /admin/results, /admin/resolve,
 // and /admin/disputes (see .claude/knowledge/ux-audit/01-findings.md,
 // "Target: three weekly pages"). One filtered list of this season's matches
-// (division / status / age / dropped-player filters), a per-row expand for
-// the single-match record/override/DQ/undo toolkit (MatchActionsPanel, or a
-// direct override+undo pair once a result's already recorded), an always-
-// visible inline panel for a disputed row's proposed correction, and the
-// same tick-box preview-then-apply bulk flow the old /admin/resolve queue
-// used -- unchanged core logic (lib/bulk-resolve-core.ts / lib/bulk-resolve.ts),
-// just one shared list instead of three separate pages.
+// opening on the Open tab (disputed + pending + unplayed), status tabs with
+// counts, division / player / age / dropped-player filters, a per-row expand
+// for the single-match record/override/DQ/undo toolkit (MatchActionsPanel, or
+// a direct override+undo pair once a result's already recorded), a disputed
+// row's proposed correction in that expand, and the same tick-box
+// preview-then-apply bulk flow the old /admin/resolve queue used -- unchanged
+// core logic (lib/bulk-resolve-core.ts / lib/bulk-resolve.ts).
+//
+// Forms never nest: the bulk form is only the sticky bar; the row tick boxes
+// sit outside it and join it through the HTML `form` attribute (same as
+// app/admin/messages/page.tsx), so each row can hold its own action forms.
 //
 // The three old routes still work: each now just redirects here with the
 // matching status filter (see their page.tsx bodies).
 
 import { Suspense } from "react";
 import Link from "next/link";
+import { ChevronDownIcon } from "lucide-react";
 import { SelectAllCheckbox } from "@/components/SelectAllCheckbox";
 import { requireAdmin } from "@/lib/admin";
 import { SiteNav } from "@/components/SiteNav";
@@ -32,12 +37,18 @@ import { RarityText } from "@/components/RarityText";
 import { DiscordId } from "@/components/DiscordId";
 import { loadAdminMatchesPage, type AdminMatchesMember, type AdminMatchesPageData } from "@/lib/loaders/admin-matches";
 import {
+  STATUS_TABS,
+  buildFilterQuery,
   filterMatchRows,
   groupMatchRows,
+  isActionableSuggestion,
   parseOlderThanDays,
   parsePlayerFilter,
   parseStatusFilter,
+  statusQueryValue,
+  statusTabCounts,
   toUnresolvedRow,
+  type FilterParams,
   type MatchPageFilters,
   type MatchPageGroup,
   type MatchPageRow,
@@ -74,11 +85,12 @@ const OK_MSG: Record<string, string> = {
 };
 
 const STATUS_FILTER_LABEL: Record<StatusFilter, string> = {
-  all: "All",
-  pending: "Pending",
+  open: "Open",
   disputed: "Disputed",
+  pending: "Pending",
   unplayed: "Unplayed",
   recorded: "Recorded",
+  all: "All",
 };
 
 const GROUP_LABEL: Record<MatchPageStatus, string> = {
@@ -98,8 +110,10 @@ const SUGGESTION_TONE: Record<string, string> = {
 
 const ACTION_LABEL: Record<BulkAction, string> = {
   void: "Void",
-  "forfeit-a": "Forfeit for player A",
-  "forfeit-b": "Forfeit for player B",
+  // "First player" is the one named first in "A vs B"; forfeit-a means A loses
+  // (see lib/bulk-resolve.ts: forfeit-a writes loserId = playerA).
+  "forfeit-a": "First player forfeits (loses)",
+  "forfeit-b": "Second player forfeits (loses)",
   "double-forfeit": "Double forfeit",
 };
 
@@ -109,13 +123,7 @@ const RESULT_OPTIONS = (aName: string, bName: string) => [
   { value: "0-2", label: resultLabelByName("0-2", aName, bName) },
 ];
 
-interface SP {
-  season?: string;
-  division?: string;
-  status?: string;
-  olderThan?: string;
-  dropped?: string;
-  player?: string;
+interface SP extends FilterParams {
   ok?: string;
   err?: string;
   step?: string;
@@ -131,15 +139,8 @@ function isBulkAction(v: string | undefined): v is BulkAction {
 // Only the FILTER params -- never step/ids/action/reason/ok/err -- so a Back
 // link, a row's returnTo, or the panel's returnTo lands on the same filtered
 // list, not back into a half-finished confirmation.
-function filterQuery(sp: SP): string {
-  const q = new URLSearchParams();
-  if (sp.season) q.set("season", sp.season);
-  if (sp.division) q.set("division", sp.division);
-  if (sp.status && sp.status !== "all") q.set("status", sp.status);
-  if (sp.olderThan) q.set("olderThan", sp.olderThan);
-  if (sp.dropped === "1") q.set("dropped", "1");
-  if (sp.player) q.set("player", sp.player);
-  const qs = q.toString();
+function filterQuery(sp: SP, statusOverride?: StatusFilter): string {
+  const qs = buildFilterQuery(sp, statusOverride);
   return qs ? `${PAGE}?${qs}` : PAGE;
 }
 
@@ -160,6 +161,7 @@ export default async function AdminMatchesPage({ searchParams }: { searchParams:
     player: parsePlayerFilter(sp.player),
   };
   const filteredRows = filterMatchRows(data.rows, filters, data.handlesByPlayerId);
+  const tabCounts = statusTabCounts(data.rows, filters, data.handlesByPlayerId);
   const groups = groupMatchRows(filteredRows);
   const isConfirmStep = sp.step === "confirm";
   const returnTo = filterQuery(sp);
@@ -171,9 +173,8 @@ export default async function AdminMatchesPage({ searchParams }: { searchParams:
       <main>
         <h2>Matches</h2>
         <p className="muted" style={{ fontSize: 13 }}>
-          Every match this season, in one place -- filter it down, expand a row to record / override / DQ / undo
-          it by hand, or tick a batch and apply one bulk decision with one reason. Disputed rows show the
-          disputer&apos;s proposal inline.
+          Matches that still need something, most urgent first. Open a row to record, fix or undo a result, or
+          tick several and resolve them together.
         </p>
 
         <Suspense fallback={null}>
@@ -184,6 +185,7 @@ export default async function AdminMatchesPage({ searchParams }: { searchParams:
 
         {data.hasSeason && (
           <>
+            <StatusTabs sp={sp} active={filters.status} counts={tabCounts} />
             <FilterBar sp={sp} data={data} filters={filters} />
 
             {filters.divisionId && (
@@ -191,7 +193,7 @@ export default async function AdminMatchesPage({ searchParams }: { searchParams:
             )}
 
             <p className="muted" style={{ fontSize: 12, margin: "8px 0" }}>
-              <strong>{filteredRows.length}</strong> shown / <strong>{data.rows.length}</strong> match
+              <strong>{filteredRows.length}</strong> shown of <strong>{data.rows.length}</strong> match
               {data.rows.length === 1 ? "" : "es"} in {data.seasonLabel}
               {!data.seasonIsActive ? " (ended)" : ""}.
             </p>
@@ -199,7 +201,7 @@ export default async function AdminMatchesPage({ searchParams }: { searchParams:
             {isConfirmStep ? (
               <ConfirmStep sp={sp} data={data} backHref={returnTo} />
             ) : (
-              <QueueView sp={sp} data={data} groups={groups} returnTo={returnTo} />
+              <QueueView filters={filters} sp={sp} data={data} groups={groups} returnTo={returnTo} />
             )}
           </>
         )}
@@ -208,12 +210,44 @@ export default async function AdminMatchesPage({ searchParams }: { searchParams:
   );
 }
 
+function StatusTabs({ sp, active, counts }: { sp: SP; active: StatusFilter; counts: Record<StatusFilter, number> }) {
+  return (
+    <nav aria-label="Match status" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+      {STATUS_TABS.map((tab) => {
+        const isActive = tab === active;
+        return (
+          <Link
+            key={tab}
+            href={filterQuery(sp, tab)}
+            className="pill jump-link"
+            aria-current={isActive ? "page" : undefined}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              minHeight: 44,
+              padding: "0 14px",
+              fontSize: 12,
+              borderColor: isActive ? "var(--accent)" : undefined,
+              color: isActive ? "var(--text)" : undefined,
+            }}
+          >
+            {STATUS_FILTER_LABEL[tab]}
+            <span style={{ fontWeight: 400 }}>{counts[tab]}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
 function FilterBar({ sp, data, filters }: { sp: SP; data: AdminMatchesPageData; filters: MatchPageFilters }) {
-  const hasAnyFilter =
-    Boolean(filters.divisionId || filters.olderThanDays != null || filters.droppedOnly || filters.player) ||
-    filters.status !== "all";
+  const hasAnyFilter = Boolean(filters.divisionId || filters.olderThanDays != null || filters.droppedOnly || filters.player);
+  const moreActive = filters.olderThanDays != null || filters.droppedOnly;
+  const statusValue = statusQueryValue(filters.status);
   return (
     <form method="get" action={PAGE} className="card" style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+      {statusValue && <input type="hidden" name="status" value={statusValue} />}
       <div>
         <label className="muted" style={{ fontSize: 12, display: "block" }}>Season</label>
         <FormSelect
@@ -234,32 +268,28 @@ function FilterBar({ sp, data, filters }: { sp: SP; data: AdminMatchesPageData; 
         />
       </div>
       <div>
-        <label className="muted" style={{ fontSize: 12, display: "block" }}>Status</label>
-        <FormSelect
-          name="status"
-          defaultValue={filters.status}
-          triggerClassName="min-w-[160px]"
-          options={(Object.entries(STATUS_FILTER_LABEL) as Array<[StatusFilter, string]>).map(([value, label]) => ({ value, label }))}
-        />
-      </div>
-      <div>
-        <label className="muted" style={{ fontSize: 12, display: "block" }}>Older than (days)</label>
-        <Input type="number" name="olderThan" min={0} defaultValue={sp.olderThan ?? ""} style={{ width: 90 }} />
-      </div>
-      <div>
         <label className="muted" style={{ fontSize: 12, display: "block" }}>Player name or handle</label>
         <Input name="player" placeholder="Search players..." defaultValue={sp.player ?? ""} style={{ width: 170 }} />
       </div>
-      <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12 }}>
-        <input type="checkbox" name="dropped" value="1" defaultChecked={sp.dropped === "1"} />
-        Involves a dropped player
-      </label>
       <Button type="submit" variant="secondary">Filter</Button>
       {hasAnyFilter && (
-        <Link href={PAGE} className="secondary" style={{ fontSize: 12, alignSelf: "center" }}>
+        <Link href={filterQuery({ season: sp.season, status: sp.status })} className="secondary" style={{ fontSize: 12, alignSelf: "center" }}>
           Clear
         </Link>
       )}
+      <details open={moreActive} style={{ flexBasis: "100%" }}>
+        <summary className="muted" style={{ cursor: "pointer", fontSize: 12 }}>More filters</summary>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end", marginTop: 8 }}>
+          <div>
+            <label className="muted" style={{ fontSize: 12, display: "block" }}>Older than (days)</label>
+            <Input type="number" name="olderThan" min={0} defaultValue={sp.olderThan ?? ""} style={{ width: 90 }} />
+          </div>
+          <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6, fontSize: 12, minHeight: 44 }}>
+            <input type="checkbox" name="dropped" value="1" defaultChecked={sp.dropped === "1"} />
+            Involves a dropped player
+          </label>
+        </div>
+      </details>
     </form>
   );
 }
@@ -297,21 +327,50 @@ function ShootoutCard({ divisionId, members, returnTo }: { divisionId: string; m
   );
 }
 
-function QueueView({ sp, data, groups, returnTo }: { sp: SP; data: AdminMatchesPageData; groups: MatchPageGroup[]; returnTo: string }) {
+function QueueView({
+  filters,
+  sp,
+  data,
+  groups,
+  returnTo,
+}: {
+  filters: MatchPageFilters;
+  sp: SP;
+  data: AdminMatchesPageData;
+  groups: MatchPageGroup[];
+  returnTo: string;
+}) {
   if (groups.length === 0) {
-    return <Callout type="success">Nothing matches this filter.</Callout>;
+    return (
+      <Callout type="success">
+        {filters.status === "open"
+          ? "Nothing open here. Use the Recorded tab to see finished matches."
+          : "Nothing matches this filter."}
+      </Callout>
+    );
   }
+  const statusValue = statusQueryValue(filters.status);
   return (
-    <form id={BULK_FORM_ID} method="get" action={PAGE}>
-      <input type="hidden" name="step" value="confirm" />
-      {sp.season && <input type="hidden" name="season" value={sp.season} />}
-      {sp.division && <input type="hidden" name="division" value={sp.division} />}
-      {sp.status && sp.status !== "all" && <input type="hidden" name="status" value={sp.status} />}
-      {sp.olderThan && <input type="hidden" name="olderThan" value={sp.olderThan} />}
-      {sp.dropped === "1" && <input type="hidden" name="dropped" value="1" />}
-      {sp.player && <input type="hidden" name="player" value={sp.player} />}
+    <div>
+      {/* The bulk form is only this bar. Row tick boxes join it with form="..."
+          so no <form> ever sits inside another <form>. The global `form` rule is
+          a wrapping flex row, which is why this form must NOT wrap the list: its
+          children would shrink to content width instead of filling the page. */}
+      <form
+        id={BULK_FORM_ID}
+        method="get"
+        action={PAGE}
+        className="card sm:sticky sm:top-0 z-20"
+        style={{ alignItems: "center", padding: "8px 12px", marginBottom: 12 }}
+      >
+        <input type="hidden" name="step" value="confirm" />
+        {sp.season && <input type="hidden" name="season" value={sp.season} />}
+        {sp.division && <input type="hidden" name="division" value={sp.division} />}
+        {statusValue && <input type="hidden" name="status" value={statusValue} />}
+        {sp.olderThan && <input type="hidden" name="olderThan" value={sp.olderThan} />}
+        {sp.dropped === "1" && <input type="hidden" name="dropped" value="1" />}
+        {sp.player && <input type="hidden" name="player" value={sp.player} />}
 
-      <div className="card" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
         <SelectAllCheckbox formId={BULK_FORM_ID} label="Select all shown" />
         <FormSelect
           name="action"
@@ -319,34 +378,52 @@ function QueueView({ sp, data, groups, returnTo }: { sp: SP; data: AdminMatchesP
           triggerClassName="min-w-[200px]"
           options={(Object.entries(ACTION_LABEL) as Array<[BulkAction, string]>).map(([value, label]) => ({ value, label }))}
         />
-        <Input name="reason" placeholder="Reason (required)" style={{ flex: "1 1 220px" }} />
+        <Input name="reason" placeholder="Reason (required)" style={{ flex: "1 1 200px" }} />
         <SubmitButton variant="secondary">Preview</SubmitButton>
-        <span className="muted" style={{ fontSize: 11 }}>
-          Bulk void/forfeit only applies to open (Pending/Disputed/Unplayed) matches -- recorded rows are
-          refused in the preview if ticked.
-        </span>
-      </div>
+        <span className="muted w-full text-[11px] xl:w-auto">Only open matches can be bulk resolved.</span>
+      </form>
 
       {groups.map((group) => (
-        <div key={group.status} style={{ marginBottom: 16 }}>
-          <div className="muted" style={{ fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>
+        <section key={group.status} className="card" style={{ padding: 0 }}>
+          <div
+            className="muted"
+            style={{
+              fontSize: 11,
+              fontWeight: 600,
+              textTransform: "uppercase",
+              letterSpacing: 0.5,
+              padding: "8px 12px",
+              borderBottom: "1px solid var(--border)",
+            }}
+          >
             {GROUP_LABEL[group.status]} ({group.rows.length})
           </div>
-          <div style={{ display: "grid", gap: 8 }}>
-            {group.rows.map((row) => (
-              <MatchRowCard key={row.matchId} row={row} data={data} returnTo={returnTo} />
-            ))}
-          </div>
-        </div>
+          {group.rows.map((row, index) => (
+            <MatchRow key={row.matchId} row={row} data={data} returnTo={returnTo} first={index === 0} />
+          ))}
+        </section>
       ))}
-    </form>
+    </div>
   );
 }
 
 function SuggestionPill({ action, reason }: { action: string; reason: string }) {
   const tone = SUGGESTION_TONE[action] ?? "var(--muted)";
   return (
-    <span className="pill" style={{ background: `color-mix(in oklch, ${tone} 18%, transparent)`, color: tone, fontSize: 11 }} title={reason}>
+    <span
+      className="pill"
+      style={{
+        background: `color-mix(in oklch, ${tone} 18%, transparent)`,
+        color: tone,
+        fontSize: 11,
+        minWidth: 0,
+        maxWidth: "min(280px, 45vw)",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
+      }}
+      title={reason}
+    >
       {reason}
     </span>
   );
@@ -357,43 +434,77 @@ function PlayerChip({ playerId, handles }: { playerId: string; handles: Map<stri
   return <DiscordId value={handle?.discordId} username={handle?.username} />;
 }
 
-function MatchRowCard({ row, data, returnTo }: { row: MatchPageRow; data: AdminMatchesPageData; returnTo: string }) {
+function MatchRow({ row, data, returnTo, first }: { row: MatchPageRow; data: AdminMatchesPageData; returnTo: string; first: boolean }) {
   const members = data.membersByDivision.get(row.divisionId) ?? [];
   const isRecordedLeague = row.pageStatus === "RECORDED" && row.format === "LEAGUE_BO2";
   const isRecordedShootout = row.pageStatus === "RECORDED" && row.format !== "LEAGUE_BO2";
   const isUnplayed = row.pageStatus === "UNPLAYED_SCHEDULED";
+  const hasScore = row.gamesWonA + row.gamesWonB > 0 || row.forfeit;
   const summary = `${row.gamesWonA}-${row.gamesWonB}${row.forfeit ? " (DQ)" : ""}`;
+  const canTick = row.pageStatus !== "RECORDED" || isRecordedLeague;
 
   return (
-    <div className="card" style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-      {row.pageStatus !== "RECORDED" || isRecordedLeague ? (
-        <input type="checkbox" name="ids" value={row.matchId} form={BULK_FORM_ID} style={{ marginTop: 4 }} />
+    <div style={{ display: "flex", alignItems: "flex-start", borderTop: first ? undefined : "1px solid var(--border)" }}>
+      {canTick ? (
+        <label style={{ display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "center", width: 44, height: 44, flexShrink: 0 }}>
+          <input
+            type="checkbox"
+            name="ids"
+            value={row.matchId}
+            form={BULK_FORM_ID}
+            aria-label={`Select ${row.playerA.displayName} vs ${row.playerB.displayName}`}
+          />
+        </label>
       ) : (
-        <span style={{ width: 13 }} />
+        <span style={{ width: 44, flexShrink: 0 }} />
       )}
 
-      <details style={{ flex: 1, minWidth: 0 }}>
-        <summary style={{ cursor: "pointer", listStyle: "none" }}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-            <strong style={{ fontSize: 13 }}>
+      <details className="group" style={{ flex: 1, minWidth: 0 }}>
+        <summary
+          className="[&::-webkit-details-marker]:hidden"
+          style={{ cursor: "pointer", listStyle: "none", display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 10, rowGap: 2, padding: "4px 12px 4px 0", minHeight: 44 }}
+        >
+          <span
+            style={{ flex: "1 1 220px", minWidth: 0, display: "flex", alignItems: "center", gap: 6 }}
+          >
+            <ChevronDownIcon aria-hidden className="size-4 shrink-0 -rotate-90 text-[color:var(--muted)] transition-transform group-open:rotate-0" />
+            <strong
+              title={`${row.playerA.displayName} vs ${row.playerB.displayName}`}
+              style={{ fontSize: 13, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            >
               {row.playerA.displayName}
-              <PlayerChip playerId={row.playerA.playerId} handles={data.handlesByPlayerId} />
+              <span className="hidden sm:inline">
+                <PlayerChip playerId={row.playerA.playerId} handles={data.handlesByPlayerId} />
+              </span>
               {row.playerA.memberStatus === "DROPPED" && <span style={{ color: "var(--danger)", fontSize: 11 }}> (dropped)</span>}
               {" vs "}
               {row.playerB.displayName}
-              <PlayerChip playerId={row.playerB.playerId} handles={data.handlesByPlayerId} />
+              <span className="hidden sm:inline">
+                <PlayerChip playerId={row.playerB.playerId} handles={data.handlesByPlayerId} />
+              </span>
               {row.playerB.memberStatus === "DROPPED" && <span style={{ color: "var(--danger)", fontSize: 11 }}> (dropped)</span>}
             </strong>
-            <span className="muted" style={{ fontSize: 12 }}>
+          </span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: "0 1 auto", paddingLeft: 22 }}>
+            {hasScore && <strong style={{ fontSize: 13 }}>{summary}</strong>}
+            <span className="muted" style={{ fontSize: 12, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               <RarityText position={row.tierPosition}>{row.tierName} - {row.divisionName}</RarityText>
             </span>
-            {row.pageStatus === "RECORDED" && <strong style={{ fontSize: 13 }}>{summary}</strong>}
-            <span className="muted" style={{ fontSize: 11 }}>{daysAgoLabel(row.daysSinceTouch)}</span>
-            {row.pageStatus !== "RECORDED" && <SuggestionPill action={row.suggestion.action} reason={row.suggestion.reason} />}
-          </div>
+            <span className="muted" style={{ fontSize: 11, flexShrink: 0 }}>{daysAgoLabel(row.daysSinceTouch)}</span>
+            {row.pageStatus !== "RECORDED" && isActionableSuggestion(row.suggestion) && (
+              <SuggestionPill action={row.suggestion.action} reason={row.suggestion.reason} />
+            )}
+          </span>
         </summary>
 
-        <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
+        <div style={{ padding: "4px 12px 12px 0", display: "grid", gap: 8 }}>
+          <div className="sm:hidden muted" style={{ fontSize: 12 }}>
+            {row.playerA.displayName}
+            <PlayerChip playerId={row.playerA.playerId} handles={data.handlesByPlayerId} />
+            {" vs "}
+            {row.playerB.displayName}
+            <PlayerChip playerId={row.playerB.playerId} handles={data.handlesByPlayerId} />
+          </div>
           {isRecordedLeague && (
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
               <form action={overrideResultAction} style={{ display: "flex", gap: 4, alignItems: "center" }}>

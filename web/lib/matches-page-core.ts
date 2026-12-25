@@ -8,8 +8,8 @@
 //      one (so the page never comes up empty just because no season is
 //      currently active).
 //   2. toPageStatus / filterMatchRows -- map each match's underlying
-//      bulk-resolve RowStatus onto this page's five-way filter (Pending /
-//      Disputed / Unplayed / Recorded / All) and apply the division /
+//      bulk-resolve RowStatus onto this page's status tabs (Open / Disputed /
+//      Pending / Unplayed / Recorded / All) and apply the division /
 //      older-than / dropped-player filters on top.
 //   3. groupMatchRows -- order rows into display groups (most-actionable
 //      status first, stalest-first within an unresolved group, most-recent-
@@ -30,16 +30,22 @@ export type { PlayerStanding, Suggestion } from "@/lib/bulk-resolve-core";
 
 export type MatchPageStatus = "PENDING" | "DISPUTED" | "UNPLAYED_SCHEDULED" | "RECORDED";
 
-export type StatusFilter = "all" | "pending" | "disputed" | "unplayed" | "recorded";
+// "open" = everything that still needs something (disputed + pending +
+// unplayed). It is the default when no status is asked for, so the page opens
+// on work to do rather than on every match of the season.
+export type StatusFilter = "open" | "disputed" | "pending" | "unplayed" | "recorded" | "all";
 
-const STATUS_FILTER_VALUES: readonly StatusFilter[] = ["all", "pending", "disputed", "unplayed", "recorded"];
+// Tab order on the page.
+export const STATUS_TABS: readonly StatusFilter[] = ["open", "disputed", "pending", "unplayed", "recorded", "all"];
+
+export const DEFAULT_STATUS_FILTER: StatusFilter = "open";
 
 export function isStatusFilter(value: string | undefined): value is StatusFilter {
-  return value != null && (STATUS_FILTER_VALUES as readonly string[]).includes(value);
+  return value != null && (STATUS_TABS as readonly string[]).includes(value);
 }
 
 export function parseStatusFilter(value: string | undefined): StatusFilter {
-  return isStatusFilter(value) ? value : "all";
+  return isStatusFilter(value) ? value : DEFAULT_STATUS_FILTER;
 }
 
 // Older-than-N-days query param -> a non-negative integer, or undefined for
@@ -55,7 +61,7 @@ export function toPageStatus(status: RowStatus): MatchPageStatus {
   return status === "OTHER" ? "RECORDED" : status;
 }
 
-const FILTER_TO_PAGE_STATUS: Record<Exclude<StatusFilter, "all">, MatchPageStatus> = {
+const FILTER_TO_PAGE_STATUS: Record<Exclude<StatusFilter, "all" | "open">, MatchPageStatus> = {
   pending: "PENDING",
   disputed: "DISPUTED",
   unplayed: "UNPLAYED_SCHEDULED",
@@ -63,7 +69,21 @@ const FILTER_TO_PAGE_STATUS: Record<Exclude<StatusFilter, "all">, MatchPageStatu
 };
 
 export function matchesStatusFilter(pageStatus: MatchPageStatus, filter: StatusFilter): boolean {
-  return filter === "all" || pageStatus === FILTER_TO_PAGE_STATUS[filter];
+  if (filter === "all") return true;
+  if (filter === "open") return pageStatus !== "RECORDED";
+  return pageStatus === FILTER_TO_PAGE_STATUS[filter];
+}
+
+// The status value to put in a link's query string, or undefined when the
+// parameter should be left out. Only the default ("open") is left out, so an
+// explicit "all" survives a round trip through parseStatusFilter.
+export function statusQueryValue(status: StatusFilter): string | undefined {
+  return status === DEFAULT_STATUS_FILTER ? undefined : status;
+}
+
+// A suggestion is worth showing on a row only when it proposes doing something.
+export function isActionableSuggestion(suggestion: Pick<Suggestion, "action">): boolean {
+  return suggestion.action !== "leave";
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +216,47 @@ export function filterMatchRows(
     if (!matchesPlayerFilter(row, handlesByPlayerId, filters.player)) return false;
     return true;
   });
+}
+
+// How many rows each status tab would show, with every OTHER active filter
+// (division, age, dropped, player) applied -- so a tab's number is exactly what
+// you get when you click it. The status in `filters` is ignored.
+export function statusTabCounts(
+  rows: readonly MatchPageRow[],
+  filters: MatchPageFilters,
+  handlesByPlayerId: ReadonlyMap<string, PlayerHandleInfo> = new Map(),
+): Record<StatusFilter, number> {
+  const counts: Record<StatusFilter, number> = { open: 0, disputed: 0, pending: 0, unplayed: 0, recorded: 0, all: 0 };
+  for (const tab of STATUS_TABS) {
+    counts[tab] = filterMatchRows(rows, { ...filters, status: tab }, handlesByPlayerId).length;
+  }
+  return counts;
+}
+
+// Raw page params (strings straight from the URL). Only the filter params --
+// never the bulk step/ids/action/reason or the ok/err flash.
+export interface FilterParams {
+  season?: string;
+  division?: string;
+  status?: string;
+  olderThan?: string;
+  dropped?: string;
+  player?: string;
+}
+
+// Query string (no leading "?") that reproduces the same filtered list. The
+// status goes through parseStatusFilter so junk values collapse to the default
+// and an explicit "all" is kept. `statusOverride` builds a tab link.
+export function buildFilterQuery(params: FilterParams, statusOverride?: StatusFilter): string {
+  const q = new URLSearchParams();
+  if (params.season) q.set("season", params.season);
+  if (params.division) q.set("division", params.division);
+  const status = statusQueryValue(statusOverride ?? parseStatusFilter(params.status));
+  if (status) q.set("status", status);
+  if (params.olderThan) q.set("olderThan", params.olderThan);
+  if (params.dropped === "1") q.set("dropped", "1");
+  if (params.player) q.set("player", params.player);
+  return q.toString();
 }
 
 // ---------------------------------------------------------------------------

@@ -13,9 +13,10 @@ export default async function LegacyResultsRedirect({
   searchParams: Promise<{ division?: string; player?: string }>;
 }) {
   const { division, player } = await searchParams;
-  const q = new URLSearchParams();
+  // Results was the "every match, recorded too" view; the Matches page now
+  // opens on Open, so ask for All explicitly.
+  const q = new URLSearchParams({ status: "all" });
   if (division) q.set("division", division);
   if (player) q.set("player", player);
-  const qs = q.toString();
-  redirect(qs ? `/admin/matches?${qs}` : "/admin/matches");
+  redirect(`/admin/matches?${q.toString()}`);
 }
