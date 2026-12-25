@@ -5,12 +5,39 @@
 // line under the inputs is only an average; the projection shows real sizes.
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { parseShapeParams, shapeSummary, type ShapeInputs } from "@/lib/season-shape-core";
+import { inputsMatchPreview, parseShapeParams, shapeSummary, type ShapeInputs } from "@/lib/season-shape-core";
 
 type Field = keyof ShapeInputs;
+
+// The picker reports whether its inputs differ from the previewed numbers, so
+// buttons that act on the PREVIEW (Build, Re-lay) can switch off meanwhile.
+const DirtyContext = createContext<{ dirty: boolean; setDirty: (d: boolean) => void }>({
+  dirty: false,
+  setDirty: () => {},
+});
+
+export function ShapeDirtyProvider({ children }: { children: ReactNode }) {
+  const [dirty, setDirty] = useState(false);
+  return <DirtyContext.Provider value={{ dirty, setDirty }}>{children}</DirtyContext.Provider>;
+}
+
+// Wrap a submit button: disabled, with a visible reason, while the inputs differ
+// from what is previewed. A disabled fieldset disables every button inside it.
+export function DirtyGate({ children }: { children: ReactNode }) {
+  const { dirty } = useContext(DirtyContext);
+  return (
+    <fieldset
+      disabled={dirty}
+      style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}
+    >
+      {children}
+      {dirty && <span className="muted" style={{ fontSize: 12 }}>Update the preview first.</span>}
+    </fieldset>
+  );
+}
 
 const FIELDS: { key: Field; label: string }[] = [
   { key: "rare", label: "Rare" },
@@ -43,6 +70,12 @@ export function SeasonShapePicker({
   });
   const shape = parseShapeParams(values);
   const summary = shape ? shapeSummary(shape, playerCount, topFixedSize) : null;
+  const { setDirty } = useContext(DirtyContext);
+  const dirty = !inputsMatchPreview(values, initial);
+  useEffect(() => {
+    setDirty(dirty);
+    return () => setDirty(false);
+  }, [dirty, setDirty]);
 
   return (
     <div className="card" style={{ display: "grid", gap: 10 }}>

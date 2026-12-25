@@ -14,6 +14,7 @@
 import { useMemo, useState } from "react";
 import { generateSchedule, scheduleDegree, summariseSchedule } from "@/lib/schedule";
 import { ConfirmButton } from "@/components/ConfirmButton";
+import { DirtyGate } from "@/components/SeasonShapePicker";
 import { CopyId } from "@/components/CopyId";
 import type { ContinuityDivision } from "@/lib/loaders/continuity";
 import { RarityText } from "@/components/RarityText";
@@ -47,7 +48,7 @@ export function ContinuityPreview({
   handAdded?: CarriedMember[];
 }) {
   const buildForm =
-    onBuild && roundId ? <BuildForm action={onBuild} roundId={roundId} shape={shape} /> : null;
+    onBuild && roundId ? <BuildForm action={onBuild} roundId={roundId} shape={shape} divisionCount={divisions.length} /> : null;
   const [showSchedules, setShowSchedules] = useState(false);
   const names = useMemo(() => divisions.map((d) => d.name), [divisions]);
 
@@ -134,7 +135,7 @@ export function ContinuityPreview({
               {d.isRoundRobin ? " · round-robin" : ""}
               {d.schedule ? ` · SoS ${d.schedule.summary.minSos}–${d.schedule.summary.maxSos} (spread ${d.schedule.summary.spread})` : ""}
             </span>
-            {!d.isRoundRobin && d.members.length < 5 && (
+            {!d.isRoundRobin && d.size < 5 && (
               <span style={{ fontWeight: 400, marginLeft: 8, color: "var(--accent)", fontSize: 12 }}>
                 ⚠ thin (&lt;5)
               </span>
@@ -210,10 +211,12 @@ function BuildForm({
   action,
   roundId,
   shape,
+  divisionCount,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   roundId: string;
   shape: ShapeInputs | null;
+  divisionCount: number;
 }) {
   return (
     <form action={action} className="card card-success" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -227,12 +230,14 @@ function BuildForm({
         </>
       )}
       <input name="subtitle" placeholder="Subtitle (optional)" style={{ padding: "3px 8px", fontSize: 13, flex: "0 1 220px" }} />
-      <ConfirmButton
-        message="Create next season as a draft? It is not live. You can drag players between divisions, then activate."
-        style={{ marginLeft: "auto", padding: "5px 14px", fontWeight: 600 }}
-      >
-        Build the draft
-      </ConfirmButton>
+      <DirtyGate>
+        <ConfirmButton
+          message={`Create next season as a draft with ${divisionCount} divisions? It is not live. You can drag players between divisions, then activate.`}
+          style={{ padding: "5px 14px", fontWeight: 600 }}
+        >
+          Build the draft
+        </ConfirmButton>
+      </DirtyGate>
     </form>
   );
 }

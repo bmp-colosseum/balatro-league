@@ -19,6 +19,7 @@ import { isActiveBan } from "@/lib/bans";
 import { loadContinuityPlacement } from "@/lib/loaders/continuity";
 import type { TierConfig } from "@/lib/season-plan";
 import {
+  buildGuard,
   canRelay,
   carryOverMembers,
   divisionIdForLateSignup,
@@ -38,6 +39,8 @@ export interface BuildContinuityInput {
   actor: AuditActor;
   // Divisions per tier chosen by the organiser. Omit for the default ladder.
   shape?: TierConfig[];
+  // Only an explicit re-lay may replace a draft that already has people.
+  replace?: boolean;
 }
 
 export interface BuildContinuityResult {
@@ -70,6 +73,7 @@ export async function absorbSignupsIntoDraft(
     select: {
       isActive: true,
       endedAt: true,
+      scheduleLocked: true,
       divisions: {
         orderBy: [{ tier: { position: "asc" } }, { groupNumber: "asc" }],
         select: {
@@ -82,7 +86,11 @@ export async function absorbSignupsIntoDraft(
       },
     },
   });
-  if (!season || season.isActive || season.endedAt) return { added: 0, removed: 0 }; // never touch a live/ended season
+  if (!season) return { added: 0, removed: 0 };
+  // Only a real draft: not live, not ended, schedule unlocked and no matches (a
+  // reopened, played season has endedAt cleared but still has its matches).
+  const matchCount = await prisma.match.count({ where: { division: { seasonId } } });
+  if (!canRelay({ ...season, matchCount })) return { added: 0, removed: 0 };
   const draftDivisions = season.divisions;
   if (draftDivisions.length === 0) return { added: 0, removed: 0 };
 
@@ -150,6 +158,7 @@ export async function absorbSignupsIntoDraft(
 type TxOutcome =
   | { kind: "ALREADY_BUILT" }
   | { kind: "NOT_STANDARD" }
+  | { kind: "HAS_MEMBERS" }
   | {
       kind: "done";
       seasonId: string;
@@ -162,7 +171,7 @@ type TxOutcome =
 
 export async function buildSeasonFromContinuity(
   input: BuildContinuityInput,
-): Promise<BuildContinuityResult | null | "NO_SEASON" | "ALREADY_BUILT" | "NOT_STANDARD"> {
+): Promise<BuildContinuityResult | null | "NO_SEASON" | "ALREADY_BUILT" | "NOT_STANDARD" | "HAS_MEMBERS"> {
   const { roundId, moves, actor, shape } = input;
   if (!roundId) return null;
 
@@ -217,25 +226,39 @@ export async function buildSeasonFromContinuity(
       let previousLayout: Record<string, string> | null = null;
       const carriedPlayers = new Map<string, { id: string; rating: number | null }>();
 
-      // Lock the existing draft row first (an UPDATE takes the row lock, and only
+      // First lock the ROUND row (a no-op update) and read its pointer fresh, so two
+      // admins building at once take turns instead of each creating a season.
+      await tx.signupRound.updateMany({ where: { id: roundId }, data: { status: round.status } });
+      const resultingSeasonId =
+        (await tx.signupRound.findUnique({ where: { id: roundId }, select: { resultingSeasonId: true } }))
+          ?.resultingSeasonId ?? null;
+
+      // Lock the existing draft row (an UPDATE takes the row lock, and only
       // matches a season that is not live and not ended), so activation cannot
       // slip in between the checks below and the wipe.
-      const locked = round.resultingSeasonId
+      const locked = resultingSeasonId
         ? await tx.season.updateMany({
-            where: { id: round.resultingSeasonId, isActive: false, endedAt: null },
+            where: { id: resultingSeasonId, isActive: false, endedAt: null },
             data: { isActive: false },
           })
         : { count: 0 };
-      const existing = round.resultingSeasonId
+      const existing = resultingSeasonId
         ? await tx.season.findUnique({
-            where: { id: round.resultingSeasonId },
+            where: { id: resultingSeasonId },
             select: { id: true, number: true, isActive: true, endedAt: true, scheduleLocked: true },
           })
         : null;
 
       if (existing) {
         const matchCount = await tx.match.count({ where: { division: { seasonId: existing.id } } });
-        if (locked.count !== 1 || !canRelay({ ...existing, matchCount })) return { kind: "ALREADY_BUILT" };
+        const memberCount = await tx.divisionMember.count({ where: { seasonId: existing.id } });
+        const guard = buildGuard({
+          canRelay: locked.count === 1 && canRelay({ ...existing, matchCount }),
+          memberCount,
+          replace: input.replace === true,
+        });
+        if (guard === "ALREADY_BUILT") return { kind: "ALREADY_BUILT" };
+        if (guard === "HAS_MEMBERS") return { kind: "HAS_MEMBERS" }; // a plain build never replaces a populated draft
 
         // Existing DRAFT, re-lay: read who is in it now (after the lock, before the wipe).
         const oldMembers = await tx.divisionMember.findMany({

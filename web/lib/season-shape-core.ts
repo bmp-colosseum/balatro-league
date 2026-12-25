@@ -215,6 +215,27 @@ export function canRelay(season: {
   return !season.isActive && season.endedAt == null && !season.scheduleLocked && season.matchCount === 0;
 }
 
+// True when what is typed in the three inputs is exactly the previewed shape.
+// Anything unparseable counts as different.
+export function inputsMatchPreview(
+  typed: { rare: string; uncommon: string; common: string },
+  previewed: ShapeInputs,
+): boolean {
+  const shape = parseShapeParams(typed);
+  const parsed = shape ? standardShapeInputs(shape) : null;
+  return parsed != null && parsed.rare === clampCount(previewed.rare) && parsed.uncommon === clampCount(previewed.uncommon) && parsed.common === clampCount(previewed.common);
+}
+
+export type BuildGuard = "ok" | "ALREADY_BUILT" | "HAS_MEMBERS";
+
+// Decides whether a build may wipe the target season. A plain build ("create")
+// never replaces a draft that already has people; only an explicit re-lay does.
+export function buildGuard(input: { canRelay: boolean; memberCount: number; replace: boolean }): BuildGuard {
+  if (!input.canRelay) return "ALREADY_BUILT";
+  if (input.memberCount > 0 && !input.replace) return "HAS_MEMBERS";
+  return "ok";
+}
+
 // Where a late signup lands in a draft. projectedIndex is the index in the
 // projection, which was built from the draft's own slots (slotsFromDivisions),
 // so it is already an index into this list. Out of range clamps; none = bottom.

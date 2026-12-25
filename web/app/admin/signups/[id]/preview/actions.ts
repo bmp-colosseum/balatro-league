@@ -98,6 +98,7 @@ export async function buildContinuitySeason(formData: FormData) {
     ...(shape ? { shape } : {}),
   });
 
+  if (result === "HAS_MEMBERS") redirect(`/admin/signups/${roundId}/preview?basis=current&err=has-draft`);
   if (result === "NOT_STANDARD") redirect(`/admin/signups/${roundId}/preview?basis=current&err=not-standard`);
   if (result === "NO_SEASON") redirect(`/admin/signups/${roundId}/preview?basis=current&err=no-season`);
   if (result === "ALREADY_BUILT") {
@@ -144,11 +145,12 @@ export async function relayDraft(formData: FormData) {
     moves: {},
     actor: actorFromAdminUser(user),
     shape,
+    replace: true,
   });
 
   if (result === "NOT_STANDARD") redirect(`${back}&err=not-standard`);
   if (result === "NO_SEASON") redirect(`${back}&err=no-season`);
-  if (result === "ALREADY_BUILT") redirect(`${back}&err=cannot-relay`);
+  if (result === "ALREADY_BUILT" || result === "HAS_MEMBERS") redirect(`${back}&err=cannot-relay`);
   if (!result || result.mode !== "populate") redirect(`${back}&err=build-failed`);
 
   revalidatePath("/admin/signups");

@@ -24,7 +24,7 @@ import {
   loadHandAddedMembers,
   loadPriorShape,
 } from "@/lib/loaders/continuity";
-import { SeasonShapePicker } from "@/components/SeasonShapePicker";
+import { DirtyGate, SeasonShapePicker, ShapeDirtyProvider } from "@/components/SeasonShapePicker";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { parseShapeParams, shapeQuery, slotsFromShape, standardShapeInputs, tierCounts } from "@/lib/season-shape-core";
 import { absorbSignupsIntoDraft } from "@/lib/build-season-continuity";
@@ -81,7 +81,9 @@ export default async function PlacementPreviewPage({
           ? "This season can't be laid out again. It is live, finished, or already has matches."
           : err === "not-standard"
             ? "This draft has its own set of tiers, so it can't be laid out again here."
-            : err
+            : err === "has-draft"
+              ? "A draft already exists, so nothing was changed. Lay it out again from the shape card if you want a new layout."
+              : err
               ? "Couldn't build the season. Try again."
               : null;
   const notice: ReactNode = errText ? (
@@ -149,7 +151,7 @@ export default async function PlacementPreviewPage({
       } else {
         pill = infoPill("re-lay preview, nothing saved");
         body = (
-          <>
+          <ShapeDirtyProvider>
             <SeasonShapePicker
               key={shapeQuery(chosen)}
               initial={chosen}
@@ -163,9 +165,13 @@ export default async function PlacementPreviewPage({
                 <input type="hidden" name="rare" value={chosen.rare} />
                 <input type="hidden" name="uncommon" value={chosen.uncommon} />
                 <input type="hidden" name="common" value={chosen.common} />
-                <ConfirmButton message="Re-lay this draft? Everyone is placed again from last season's results. Moves you made by hand are lost, and per-division settings go back to the defaults. People you added by hand stay in.">
-                  Re-lay this draft
-                </ConfirmButton>
+                <DirtyGate>
+                  <ConfirmButton
+                    message={`Re-lay this draft as ${1 + chosen.rare + chosen.uncommon + chosen.common} divisions (Rare ${chosen.rare}, Uncommon ${chosen.uncommon}, Common ${chosen.common})? Everyone is placed again from last season's results. Moves you made by hand are lost, and per-division settings go back to the defaults. People you added by hand stay in.`}
+                  >
+                    Re-lay this draft
+                  </ConfirmButton>
+                </DirtyGate>
                 <Link href={previewHref}>Back to the draft</Link>
               </form>
             </SeasonShapePicker>
@@ -177,7 +183,7 @@ export default async function PlacementPreviewPage({
               defaultOpponentsPerPlayer={rules.defaultOpponentsPerPlayer}
               handAdded={handAdded}
             />
-          </>
+          </ShapeDirtyProvider>
         );
       }
     } else {
@@ -236,7 +242,7 @@ export default async function PlacementPreviewPage({
         { rare: 3, uncommon: 3, common: 3 };
       const priorInputs = standardShapeInputs(priorShape);
       body = (
-        <>
+        <ShapeDirtyProvider>
           <SeasonShapePicker
             key={shapeQuery(chosen)}
             initial={chosen}
@@ -255,7 +261,7 @@ export default async function PlacementPreviewPage({
             defaultOpponentsPerPlayer={rules.defaultOpponentsPerPlayer}
             shape={shape ? chosen : null}
           />
-        </>
+        </ShapeDirtyProvider>
       );
     }
   } else {

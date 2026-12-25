@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import fc from "fast-check";
 import {
+  buildGuard,
   canRelay,
+  inputsMatchPreview,
   carryOverMembers,
   divisionIdForLateSignup,
   divisionSizes,
@@ -199,6 +201,31 @@ describe("canRelay", () => {
     { name: "a single match", season: { ...draft, matchCount: 1 }, ok: false },
   ])("$name", ({ season, ok }) => {
     expect(canRelay(season)).toBe(ok);
+  });
+});
+
+describe("buildGuard", () => {
+  it.each<{ name: string; canRelay: boolean; memberCount: number; replace: boolean; out: string }>([
+    { name: "empty draft, plain build", canRelay: true, memberCount: 0, replace: false, out: "ok" },
+    { name: "populated draft, plain build (stale tab)", canRelay: true, memberCount: 40, replace: false, out: "HAS_MEMBERS" },
+    { name: "populated draft, explicit re-lay", canRelay: true, memberCount: 40, replace: true, out: "ok" },
+    { name: "played season, even with replace", canRelay: false, memberCount: 40, replace: true, out: "ALREADY_BUILT" },
+    { name: "live season, empty", canRelay: false, memberCount: 0, replace: false, out: "ALREADY_BUILT" },
+  ])("$name", ({ out, ...input }) => {
+    expect(buildGuard(input)).toBe(out);
+  });
+});
+
+describe("inputsMatchPreview", () => {
+  const previewed = { rare: 3, uncommon: 4, common: 4 };
+  it.each<{ name: string; typed: { rare: string; uncommon: string; common: string }; same: boolean }>([
+    { name: "unchanged", typed: { rare: "3", uncommon: "4", common: "4" }, same: true },
+    { name: "Common 5 typed", typed: { rare: "3", uncommon: "4", common: "5" }, same: false },
+    { name: "blank", typed: { rare: "", uncommon: "4", common: "4" }, same: false },
+    { name: "junk", typed: { rare: "x", uncommon: "4", common: "4" }, same: false },
+    { name: "padded spaces still equal", typed: { rare: " 3 ", uncommon: "4", common: "4" }, same: true },
+  ])("$name", ({ typed, same }) => {
+    expect(inputsMatchPreview(typed, previewed)).toBe(same);
   });
 });
 
