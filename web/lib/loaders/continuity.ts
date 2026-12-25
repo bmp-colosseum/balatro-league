@@ -8,10 +8,18 @@ import "server-only";
 // the floor protects returners from being dropped. One MMR scale (stored hidden
 // MMR else BMP peak ×1.5). Pure projection; nothing is written.
 
-import type { Player } from "@prisma/client";
+import type { Player, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { formatSeasonLabel, formatDivisionName } from "@/lib/format-season";
+import { formatSeasonLabel } from "@/lib/format-season";
 import { owenLadder } from "@/lib/season-plan";
+import {
+  carryOverMembers,
+  slotForDivision,
+  slotsFromShape,
+  tierCounts,
+  type CarriedMember,
+  type LadderSlot,
+} from "@/lib/season-shape-core";
 import { computeStandings } from "@/lib/standings";
 import { getPlacementRules } from "@/lib/placement-rules";
 import { isActiveBan, nextSeasonNumber } from "@/lib/bans";
@@ -32,7 +40,28 @@ export interface ContinuityResult {
   basedOnSeason: string;
 }
 
-export async function loadContinuityPlacement(roundId: string): Promise<ContinuityResult | "NO_ROUND" | "NO_SEASON"> {
+// The season placement continues from: the live one, else the latest ended one.
+// A built-but-unactivated DRAFT is NOT a valid base. Shared so the projection and
+// the "last season" counts on the shape card can never pick different seasons.
+const BASE_SEASON_WHERE = { OR: [{ isActive: true }, { endedAt: { not: null } }] } satisfies Prisma.SeasonWhereInput;
+const BASE_SEASON_ORDER = [{ isActive: "desc" }, { number: "desc" }] satisfies Prisma.SeasonOrderByWithRelationInput[];
+
+// Divisions per tier in the base season, top tier first (empty when there is none).
+export async function loadPriorShape(): Promise<{ name: string; divisionCount: number }[]> {
+  const season = await prisma.season.findFirst({
+    where: BASE_SEASON_WHERE,
+    orderBy: BASE_SEASON_ORDER,
+    select: { divisions: { select: { tier: { select: { name: true, position: true } } } } },
+  });
+  return tierCounts((season?.divisions ?? []).map((d) => ({ tierName: d.tier.name, tierPosition: d.tier.position })));
+}
+
+// slots: the ladder to project onto. Omit it for the default ladder sized to the
+// signup count; pass a draft's own slots to index that draft.
+export async function loadContinuityPlacement(
+  roundId: string,
+  slots?: LadderSlot[],
+): Promise<ContinuityResult | "NO_ROUND" | "NO_SEASON"> {
   const round = await prisma.signupRound.findUnique({
     where: { id: roundId },
     include: { signups: { where: { withdrawn: false }, orderBy: { signedUpAt: "asc" } } },
@@ -47,8 +76,8 @@ export async function loadContinuityPlacement(roundId: string): Promise<Continui
   // ended one. A built-but-unactivated DRAFT (isActive:false, endedAt:null) is
   // NOT a valid base, so the OR requires it to be either active or ended.
   const activeSeason = await prisma.season.findFirst({
-    where: { OR: [{ isActive: true }, { endedAt: { not: null } }] },
-    orderBy: [{ isActive: "desc" }, { number: "desc" }],
+    where: BASE_SEASON_WHERE,
+    orderBy: BASE_SEASON_ORDER,
     include: {
       divisions: {
         orderBy: [{ tier: { position: "asc" } }, { groupNumber: "asc" }],
@@ -79,22 +108,12 @@ export async function loadContinuityPlacement(roundId: string): Promise<Continui
   // division onto the ladder by tier + position, clamping extra divisions onto
   // the tier's last slot (e.g. an old Rare 6 → Owen Rare 5). This consolidates a
   // mismatched current structure into the clean ladder.
-  const ladder = owenLadder(round.signups.length);
-  const owenDivs: { tierName: string; tierPosition: number; name: string }[] = [];
-  const owenIndexByTierPos = new Map<string, number>();
-  const owenTierCount = new Map<string, number>();
-  ladder.forEach((t, tierIndex) => {
-    owenTierCount.set(t.name, t.divisionCount);
-    for (let g = 1; g <= t.divisionCount; g++) {
-      owenIndexByTierPos.set(`${t.name}:${g}`, owenDivs.length);
-      owenDivs.push({ tierName: t.name, tierPosition: tierIndex + 1, name: formatDivisionName(t.name, g, t.divisionCount) });
-    }
-  });
-  const owenIndexForActive = activeSeason.divisions.map((d) => {
-    const cnt = owenTierCount.get(d.tier.name);
-    if (cnt == null) return owenDivs.length - 1; // tier not on the ladder → bottom
-    return owenIndexByTierPos.get(`${d.tier.name}:${Math.min(d.groupNumber, cnt)}`) ?? owenDivs.length - 1;
-  });
+  // The ladder is the caller's slots (a chosen shape, or a draft's own divisions)
+  // or, with none, the default ladder sized to the signup count. Index i of the
+  // result is slot i.
+  const owenDivs: LadderSlot[] =
+    slots && slots.length > 0 ? [...slots] : slotsFromShape(owenLadder(round.signups.length));
+  const owenIndexForActive = activeSeason.divisions.map((d) => slotForDivision(owenDivs, d.tier.name, d.groupNumber));
 
   // Current standing per player (rank + record) from confirmed matches.
   const standingByPlayer = new Map<string, { rank: number; record: string; points: number }>();
@@ -217,9 +236,7 @@ export async function loadContinuityPlacement(roundId: string): Promise<Continui
       oldStanding.set(d.id, map);
     }
     for (const [pid, last] of lastDivByPlayer) {
-      const cnt = owenTierCount.get(last.tierName);
-      const owenIndex =
-        cnt == null ? owenDivs.length - 1 : owenIndexByTierPos.get(`${last.tierName}:${Math.min(last.groupNumber, cnt)}`) ?? owenDivs.length - 1;
+      const owenIndex = slotForDivision(owenDivs, last.tierName, last.groupNumber);
       const divSize = oldDivSize.get(last.divisionId) ?? 1;
       const standing = oldStanding.get(last.divisionId)?.get(pid) ?? null;
       gapReturner.set(pid, { owenIndex, standingRank: standing?.rank ?? Math.max(2, Math.ceil(divSize / 2)), divSize, standing });
@@ -291,4 +308,67 @@ export async function loadContinuityPlacement(roundId: string): Promise<Continui
     rookieCount: rookies.length,
     basedOnSeason: formatSeasonLabel(activeSeason),
   };
+}
+
+export interface DraftDivisionRow {
+  id: string;
+  name: string;
+  tierName: string;
+  tierPosition: number;
+  groupNumber: number;
+  memberCount: number;
+}
+
+// A draft's divisions in ladder order (tier position, then group number).
+export async function loadDraftDivisions(seasonId: string): Promise<DraftDivisionRow[]> {
+  const divisions = await prisma.division.findMany({
+    where: { seasonId },
+    orderBy: [{ tier: { position: "asc" } }, { groupNumber: "asc" }],
+    select: {
+      id: true,
+      name: true,
+      groupNumber: true,
+      tier: { select: { name: true, position: true } },
+      _count: { select: { members: true } },
+    },
+  });
+  return divisions.map((d) => ({
+    id: d.id,
+    name: d.name,
+    tierName: d.tier.name,
+    tierPosition: d.tier.position,
+    groupNumber: d.groupNumber,
+    memberCount: d._count.members,
+  }));
+}
+
+// People in the draft who have no signup row in this round (added by hand) and
+// the seat each keeps in a new layout. The re-lay uses the same pure function.
+export async function loadHandAddedMembers(
+  roundId: string,
+  seasonId: string,
+  slots: LadderSlot[],
+): Promise<CarriedMember[]> {
+  const [signups, members, nextSeason] = await Promise.all([
+    prisma.signup.findMany({ where: { roundId }, select: { discordId: true } }),
+    prisma.divisionMember.findMany({
+      where: { seasonId, status: "ACTIVE" },
+      select: {
+        player: { select: { discordId: true, displayName: true, bannedAt: true, banLiftsAtSeasonNumber: true } },
+        division: { select: { groupNumber: true, tier: { select: { name: true } } } },
+      },
+    }),
+    nextSeasonNumber(),
+  ]);
+  return carryOverMembers({
+    oldMembers: members.map((m) => ({
+      discordId: m.player.discordId,
+      displayName: m.player.displayName,
+      banned: isActiveBan(m.player, nextSeason),
+      tierName: m.division.tier.name,
+      groupNumber: m.division.groupNumber,
+    })),
+    signupDiscordIds: signups.map((s) => s.discordId),
+    slots,
+  });
 }

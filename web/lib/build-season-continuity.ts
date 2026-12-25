@@ -7,22 +7,37 @@ import "server-only";
 //
 // Two modes, auto-detected (mirrors buildSeasonFromRound):
 //   - CREATE: the round has no resultingSeasonId yet → make a new draft season.
-//   - POPULATE: the round was opened from a season (resultingSeasonId pre-set)
-//     and that season is still a DRAFT → wipe its structure and rebuild it from
-//     the projection. A LIVE/ended season is never touched (returns ALREADY_BUILT).
+//   - POPULATE (re-lay): the round was opened from a season (resultingSeasonId
+//     pre-set) and that season is still a DRAFT with no matches: wipe its
+//     structure and rebuild it from the projection. A live, ended, schedule-locked
+//     or already-played season is never touched (returns ALREADY_BUILT).
 
 import { prisma } from "@/lib/prisma";
-import { placePlayerInDivision } from "@/lib/division-membership";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { formatSeasonLabel, nextSeasonNumber } from "@/lib/format-season";
 import { isActiveBan } from "@/lib/bans";
 import { loadContinuityPlacement } from "@/lib/loaders/continuity";
+import type { TierConfig } from "@/lib/season-plan";
+import {
+  canRelay,
+  carryOverMembers,
+  divisionIdForLateSignup,
+  slotsFromDivisions,
+  slotsFromPlacement,
+  slotsFromShape,
+  standardShapeInputs,
+  tierCounts,
+  type CarriedMember,
+} from "@/lib/season-shape-core";
+import { placePlayerInDivision } from "@/lib/division-membership";
 
 export interface BuildContinuityInput {
   roundId: string;
   moves: Record<string, number>;
   subtitle?: string | null;
   actor: AuditActor;
+  // Divisions per tier chosen by the organiser. Omit for the default ladder.
+  shape?: TierConfig[];
 }
 
 export interface BuildContinuityResult {
@@ -31,6 +46,8 @@ export interface BuildContinuityResult {
   divisionCount: number;
   playersPlaced: number;
   handMoved: number;
+  // People kept from the old draft who had no signup row (added by hand).
+  carriedOver: number;
   mode: "create" | "populate";
 }
 
@@ -55,17 +72,23 @@ export async function absorbSignupsIntoDraft(
       endedAt: true,
       divisions: {
         orderBy: [{ tier: { position: "asc" } }, { groupNumber: "asc" }],
-        select: { id: true, members: { select: { id: true, player: { select: { discordId: true } } } } },
+        select: {
+          id: true,
+          name: true,
+          groupNumber: true,
+          tier: { select: { name: true, position: true } },
+          members: { select: { id: true, player: { select: { discordId: true } } } },
+        },
       },
     },
   });
   if (!season || season.isActive || season.endedAt) return { added: 0, removed: 0 }; // never touch a live/ended season
-  const draftDivIds = season.divisions.map((d) => d.id);
-  if (draftDivIds.length === 0) return { added: 0, removed: 0 };
+  const draftDivisions = season.divisions;
+  if (draftDivisions.length === 0) return { added: 0, removed: 0 };
 
   const present = new Set<string>();
   let removed = 0;
-  for (const d of season.divisions) {
+  for (const d of draftDivisions) {
     for (const m of d.members) {
       present.add(m.player.discordId);
       if (withdrawnDiscord.has(m.player.discordId)) {
@@ -94,7 +117,19 @@ export async function absorbSignupsIntoDraft(
   const players = upserted.filter((p) => !isActiveBan(p, absorbNextSeason));
   const playerByDiscord = new Map(players.map((p) => [p.discordId, p]));
 
-  const cont = await loadContinuityPlacement(roundId);
+  // Project onto the draft's OWN divisions, so index i is draft division i even
+  // when the organiser added or removed divisions by hand.
+  const cont = await loadContinuityPlacement(
+    roundId,
+    slotsFromDivisions(
+      draftDivisions.map((d) => ({
+        tierName: d.tier.name,
+        tierPosition: d.tier.position,
+        groupNumber: d.groupNumber,
+        name: d.name,
+      })),
+    ),
+  );
   const idxByDiscord = new Map<string, number>();
   if (cont && cont !== "NO_ROUND" && cont !== "NO_SEASON") {
     cont.divisions.forEach((dv, i) => dv.members.forEach((m) => idxByDiscord.set(m.discordId, i)));
@@ -104,8 +139,7 @@ export async function absorbSignupsIntoDraft(
   for (const s of missing) {
     const player = playerByDiscord.get(s.discordId);
     if (!player) continue;
-    const idx = Math.min(idxByDiscord.get(s.discordId) ?? draftDivIds.length - 1, draftDivIds.length - 1);
-    const divId = draftDivIds[idx];
+    const divId = divisionIdForLateSignup(draftDivisions, idxByDiscord.get(s.discordId));
     if (!divId) continue;
     await placePlayerInDivision(divId, player.id);
     added++;
@@ -113,26 +147,40 @@ export async function absorbSignupsIntoDraft(
   return { added, removed };
 }
 
+type TxOutcome =
+  | { kind: "ALREADY_BUILT" }
+  | { kind: "NOT_STANDARD" }
+  | {
+      kind: "done";
+      seasonId: string;
+      number: number;
+      mode: "create" | "populate";
+      placed: number;
+      carried: CarriedMember[];
+      previousLayout: Record<string, string> | null;
+    };
+
 export async function buildSeasonFromContinuity(
   input: BuildContinuityInput,
-): Promise<BuildContinuityResult | null | "NO_SEASON" | "ALREADY_BUILT"> {
-  const { roundId, moves, actor } = input;
+): Promise<BuildContinuityResult | null | "NO_SEASON" | "ALREADY_BUILT" | "NOT_STANDARD"> {
+  const { roundId, moves, actor, shape } = input;
   if (!roundId) return null;
 
-  const placement = await loadContinuityPlacement(roundId);
+  const placement = await loadContinuityPlacement(roundId, shape ? slotsFromShape(shape) : undefined);
   if (placement === "NO_ROUND") return null;
   if (placement === "NO_SEASON") return "NO_SEASON";
 
   const round = await prisma.signupRound.findUnique({
     where: { id: roundId },
-    include: { signups: { where: { withdrawn: false } } },
+    include: { signups: true },
   });
   if (!round) return null;
+  const signedUp = round.signups.filter((s) => !s.withdrawn);
 
   // Upsert a Player for every signup, then drop banned players — they're never
   // placed. loadContinuityPlacement already excludes them from the projection.
   const upserted = await Promise.all(
-    round.signups.map((s) =>
+    signedUp.map((s) =>
       prisma.player.upsert({
         where: { discordId: s.discordId },
         create: { discordId: s.discordId, displayName: s.displayName },
@@ -146,6 +194,7 @@ export async function buildSeasonFromContinuity(
 
   const divs = placement.divisions; // ordered top-down (0 = Legendary)
   const n = divs.length;
+  const slots = slotsFromPlacement(divs);
   const computedByDiscord = new Map<string, number>();
   divs.forEach((d, idx) => d.members.forEach((m) => computedByDiscord.set(m.discordId, idx)));
   const effectiveIdx = (discordId: string) => {
@@ -157,96 +206,187 @@ export async function buildSeasonFromContinuity(
     (id) => effectiveIdx(id) !== computedByDiscord.get(id),
   ).length;
 
-  // Resolve the target season: create new, or populate an existing DRAFT.
-  let targetSeasonId: string;
-  let number: number;
-  let mode: "create" | "populate";
+  // Target season, structure and members all change in ONE transaction, so a
+  // failure part-way leaves the old draft exactly as it was.
+  const outcome: TxOutcome = await prisma.$transaction(
+    async (tx): Promise<TxOutcome> => {
+      let targetSeasonId: string;
+      let number: number;
+      let mode: "create" | "populate";
+      let carried: CarriedMember[] = [];
+      let previousLayout: Record<string, string> | null = null;
+      const carriedPlayers = new Map<string, { id: string; rating: number | null }>();
 
-  if (round.resultingSeasonId) {
-    const existing = await prisma.season.findUnique({
-      where: { id: round.resultingSeasonId },
-      select: { id: true, number: true, isActive: true, endedAt: true },
-    });
-    if (existing && (existing.isActive || existing.endedAt)) {
-      return "ALREADY_BUILT"; // never rebuild a live/finished season
-    }
-    if (existing) {
-      // Existing DRAFT → wipe its structure and repopulate (children first).
-      mode = "populate";
-      targetSeasonId = existing.id;
-      number = existing.number;
-      await prisma.divisionMember.deleteMany({ where: { seasonId: targetSeasonId } });
-      await prisma.division.deleteMany({ where: { seasonId: targetSeasonId } });
-      await prisma.tier.deleteMany({ where: { seasonId: targetSeasonId } });
-      if (input.subtitle !== undefined) {
-        await prisma.season.update({ where: { id: targetSeasonId }, data: { subtitle: input.subtitle ?? null } });
+      // Lock the existing draft row first (an UPDATE takes the row lock, and only
+      // matches a season that is not live and not ended), so activation cannot
+      // slip in between the checks below and the wipe.
+      const locked = round.resultingSeasonId
+        ? await tx.season.updateMany({
+            where: { id: round.resultingSeasonId, isActive: false, endedAt: null },
+            data: { isActive: false },
+          })
+        : { count: 0 };
+      const existing = round.resultingSeasonId
+        ? await tx.season.findUnique({
+            where: { id: round.resultingSeasonId },
+            select: { id: true, number: true, isActive: true, endedAt: true, scheduleLocked: true },
+          })
+        : null;
+
+      if (existing) {
+        const matchCount = await tx.match.count({ where: { division: { seasonId: existing.id } } });
+        if (locked.count !== 1 || !canRelay({ ...existing, matchCount })) return { kind: "ALREADY_BUILT" };
+
+        // Existing DRAFT, re-lay: read who is in it now (after the lock, before the wipe).
+        const oldMembers = await tx.divisionMember.findMany({
+          where: { seasonId: existing.id, status: "ACTIVE" },
+          select: {
+            player: {
+              select: { id: true, discordId: true, displayName: true, rating: true, bannedAt: true, banLiftsAtSeasonNumber: true },
+            },
+            division: { select: { name: true, groupNumber: true, tier: { select: { name: true, position: true } } } },
+          },
+        });
+        if (shape && oldMembers.length > 0) {
+          const oldDivisions = await tx.division.findMany({
+            where: { seasonId: existing.id },
+            select: { tier: { select: { name: true, position: true } } },
+          });
+          const oldShape = standardShapeInputs(
+            tierCounts(oldDivisions.map((d) => ({ tierName: d.tier.name, tierPosition: d.tier.position }))),
+          );
+          if (!oldShape) return { kind: "NOT_STANDARD" }; // never flatten a custom ladder
+        }
+        previousLayout = Object.fromEntries(oldMembers.map((m) => [m.player.discordId, m.division.name]));
+        carried = carryOverMembers({
+          oldMembers: oldMembers.map((m) => ({
+            discordId: m.player.discordId,
+            displayName: m.player.displayName,
+            banned: isActiveBan(m.player, buildNextSeason),
+            tierName: m.division.tier.name,
+            groupNumber: m.division.groupNumber,
+          })),
+          signupDiscordIds: round.signups.map((s) => s.discordId), // withdrawn rows count: not carried
+          slots,
+        });
+        for (const m of oldMembers) carriedPlayers.set(m.player.discordId, { id: m.player.id, rating: m.player.rating });
+
+        mode = "populate";
+        targetSeasonId = existing.id;
+        number = existing.number;
+        await tx.divisionMember.deleteMany({ where: { seasonId: targetSeasonId } });
+        await tx.division.deleteMany({ where: { seasonId: targetSeasonId } });
+        await tx.tier.deleteMany({ where: { seasonId: targetSeasonId } });
+        if (input.subtitle !== undefined) {
+          await tx.season.update({ where: { id: targetSeasonId }, data: { subtitle: input.subtitle ?? null } });
+        }
+      } else {
+        // No season yet, or a dangling pointer: make a fresh one.
+        mode = "create";
+        number = await nextSeasonNumber(tx);
+        const season = await tx.season.create({
+          data: { number, subtitle: input.subtitle ?? null, isActive: false, targetGroupSize: 5, minGroupSize: 3 },
+        });
+        targetSeasonId = season.id;
       }
-    } else {
-      // Dangling pointer → make a fresh season.
-      mode = "create";
-      number = await nextSeasonNumber(prisma);
-      const season = await prisma.season.create({
-        data: { number, subtitle: input.subtitle ?? null, isActive: false, targetGroupSize: 5, minGroupSize: 3 },
-      });
-      targetSeasonId = season.id;
-    }
-  } else {
-    mode = "create";
-    number = await nextSeasonNumber(prisma);
-    const season = await prisma.season.create({
-      data: { number, subtitle: input.subtitle ?? null, isActive: false, targetGroupSize: 5, minGroupSize: 3 },
-    });
-    targetSeasonId = season.id;
-  }
 
-  // Owen-ladder tiers (in order) + divisions on the target season.
-  const tierOrder: string[] = [];
-  for (const d of divs) if (!tierOrder.includes(d.tierName)) tierOrder.push(d.tierName);
-  const tierIdByName = new Map<string, string>();
-  for (let i = 0; i < tierOrder.length; i++) {
-    const t = await prisma.tier.create({ data: { seasonId: targetSeasonId, position: i + 1, name: tierOrder[i]! } });
-    tierIdByName.set(tierOrder[i]!, t.id);
-  }
-  const divisionIdByIndex = new Map<number, string>();
-  const groupCounter = new Map<string, number>();
-  for (let idx = 0; idx < n; idx++) {
-    const d = divs[idx]!;
-    const g = (groupCounter.get(d.tierName) ?? 0) + 1;
-    groupCounter.set(d.tierName, g);
-    const division = await prisma.division.create({
-      data: { seasonId: targetSeasonId, tierId: tierIdByName.get(d.tierName)!, groupNumber: g, name: d.name },
-    });
-    divisionIdByIndex.set(idx, division.id);
-  }
+      // Tiers (in order) + divisions on the target season.
+      const tierOrder: string[] = [];
+      for (const d of divs) if (!tierOrder.includes(d.tierName)) tierOrder.push(d.tierName);
+      const tierIdByName = new Map<string, string>();
+      for (let i = 0; i < tierOrder.length; i++) {
+        const t = await tx.tier.create({ data: { seasonId: targetSeasonId, position: i + 1, name: tierOrder[i]! } });
+        tierIdByName.set(tierOrder[i]!, t.id);
+      }
+      const divisionIdByIndex = new Map<number, string>();
+      for (let idx = 0; idx < n; idx++) {
+        const d = divs[idx]!;
+        const division = await tx.division.create({
+          data: {
+            seasonId: targetSeasonId,
+            tierId: tierIdByName.get(d.tierName)!,
+            groupNumber: slots[idx]!.groupNumber,
+            name: d.name,
+          },
+        });
+        divisionIdByIndex.set(idx, division.id);
+      }
 
-  // Place every player into their effective (possibly hand-moved) division.
-  let placed = 0;
-  for (const discordId of computedByDiscord.keys()) {
-    const player = playerByDiscordId.get(discordId);
-    if (!player) continue;
-    const divisionId = divisionIdByIndex.get(effectiveIdx(discordId));
-    if (!divisionId) continue;
-    await placePlayerInDivision(divisionId, player.id);
-    placed++;
-  }
+      // Place every player into their effective (possibly hand-moved) division,
+      // then the people kept from the old draft. draftOrder counts up within a
+      // division and seedRank snapshots Player.rating, as placePlayerInDivision does.
+      const orderByDivision = new Map<string, number>();
+      const memberRows: {
+        seasonId: string;
+        divisionId: string;
+        playerId: string;
+        status: "ACTIVE";
+        draftOrder: number;
+        seedRank: number | null;
+      }[] = [];
+      const addMember = (divisionId: string, playerId: string, rating: number | null) => {
+        const order = (orderByDivision.get(divisionId) ?? 0) + 1;
+        orderByDivision.set(divisionId, order);
+        memberRows.push({ seasonId: targetSeasonId, divisionId, playerId, status: "ACTIVE", draftOrder: order, seedRank: rating });
+      };
+      let placed = 0;
+      for (const discordId of computedByDiscord.keys()) {
+        const player = playerByDiscordId.get(discordId);
+        if (!player) continue;
+        const divisionId = divisionIdByIndex.get(effectiveIdx(discordId));
+        if (!divisionId) continue;
+        addMember(divisionId, player.id, player.rating ?? null);
+        placed++;
+      }
+      for (const c of carried) {
+        const divisionId = divisionIdByIndex.get(c.slotIndex);
+        const player = carriedPlayers.get(c.discordId);
+        if (divisionId && player) addMember(divisionId, player.id, player.rating);
+      }
+      await tx.divisionMember.createMany({ data: memberRows });
 
-  // Link the draft to the round, but DON'T mark it BUILT — creating/refreshing
-  // an editable draft to arrange it must NOT close Discord sign-ups (the Sign Up
-  // button disables the moment status != OPEN). Sign-ups close when the admin
-  // closes them / at activation, not when you open the arranger.
-  await prisma.signupRound.update({
-    where: { id: roundId },
-    data: { resultingSeasonId: targetSeasonId },
-  });
+      // Link the draft to the round, but DON'T mark it BUILT: creating/refreshing
+      // an editable draft to arrange it must NOT close Discord sign-ups (the Sign Up
+      // button disables the moment status != OPEN). Sign-ups close when the admin
+      // closes them / at activation, not when you open the arranger.
+      await tx.signupRound.update({ where: { id: roundId }, data: { resultingSeasonId: targetSeasonId } });
+
+      return { kind: "done", seasonId: targetSeasonId, number, mode, placed, carried, previousLayout };
+    },
+    { timeout: 30000, maxWait: 10000 },
+  );
+
+  if (outcome.kind !== "done") return outcome.kind;
+  const { seasonId: targetSeasonId, number, mode, placed, carried, previousLayout } = outcome;
+
+  // (The draft is committed here. A step that uses the global prisma client,
+  // such as applyMovementCountsBySize(targetSeasonId), belongs right after this line.)
 
   recordAudit({
     actor,
     action: "season.build",
     targetType: "Season",
     targetId: targetSeasonId,
-    summary: `${mode === "populate" ? "Populated" : "Built"} ${formatSeasonLabel({ number, subtitle: input.subtitle ?? null })} from the continuity preview (${n} divisions, ${placed} placed, ${handMoved} hand-moved)`,
-    metadata: { roundId, signupCount: players.length, handMoved, mode, source: "continuity" },
+    summary: `${mode === "populate" ? "Populated" : "Built"} ${formatSeasonLabel({ number, subtitle: input.subtitle ?? null })} from the continuity preview (${n} divisions, ${placed} placed, ${handMoved} hand-moved${carried.length > 0 ? `, ${carried.length} kept from the old draft` : ""})`,
+    metadata: {
+      roundId,
+      signupCount: players.length,
+      handMoved,
+      mode,
+      source: "continuity",
+      shape: Object.fromEntries((shape ?? tierCounts(slots)).map((t) => [t.name, t.divisionCount])),
+      carriedOver: carried.length,
+      ...(previousLayout ? { previousLayout } : {}),
+    },
   });
 
-  return { seasonId: targetSeasonId, seasonNumber: number, divisionCount: n, playersPlaced: placed, handMoved, mode };
+  return {
+    seasonId: targetSeasonId,
+    seasonNumber: number,
+    divisionCount: n,
+    playersPlaced: placed,
+    handMoved,
+    carriedOver: carried.length,
+    mode,
+  };
 }

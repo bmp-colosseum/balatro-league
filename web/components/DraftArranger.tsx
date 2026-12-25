@@ -12,8 +12,8 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { loadAdminSeasonDetail } from "@/lib/loaders/admin";
 import { loadContinuityPlacement } from "@/lib/loaders/continuity";
 import { getPlacementRules } from "@/lib/placement-rules";
+import { slotsFromDivisions } from "@/lib/season-shape-core";
 import { tierColors } from "@/lib/tier-colors";
-import { formatSeasonLabel } from "@/lib/format-season";
 import { activateSeason } from "@/app/admin/seasons/actions";
 
 export async function DraftArranger({ seasonId, roundId }: { seasonId: string; roundId?: string }) {
@@ -59,7 +59,19 @@ export async function DraftArranger({ seasonId, roundId }: { seasonId: string; r
     }
   >();
   if (roundId) {
-    const cont = await loadContinuityPlacement(roundId);
+    // Project onto THIS draft's own divisions (hand-added ones included), so
+    // fromIndex lines up with the editor's globalIndex below.
+    const cont = await loadContinuityPlacement(
+      roundId,
+      slotsFromDivisions(
+        season.divisions.map((d) => ({
+          tierName: d.tier.name,
+          tierPosition: d.tier.position,
+          groupNumber: d.groupNumber,
+          name: d.name,
+        })),
+      ),
+    );
     if (cont && cont !== "NO_ROUND" && cont !== "NO_SEASON") {
       cont.divisions.forEach((dv, placedIdx) => {
         for (const mm of dv.members) {

@@ -17,6 +17,9 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { CopyId } from "@/components/CopyId";
 import type { ContinuityDivision } from "@/lib/loaders/continuity";
 import { RarityText } from "@/components/RarityText";
+import { sizeExtremes, type CarriedMember, type ShapeInputs } from "@/lib/season-shape-core";
+
+const NO_HAND_ADDED: CarriedMember[] = [];
 
 export function ContinuityPreview({
   divisions,
@@ -26,6 +29,8 @@ export function ContinuityPreview({
   roundId,
   onBuild,
   defaultOpponentsPerPlayer = 4,
+  shape = null,
+  handAdded = NO_HAND_ADDED,
 }: {
   divisions: ContinuityDivision[];
   returnerCount: number;
@@ -35,7 +40,14 @@ export function ContinuityPreview({
   // Server action: commit this arrangement as a draft season (then drag-edit it).
   onBuild?: (formData: FormData) => void | Promise<void>;
   defaultOpponentsPerPlayer?: number; // season default opponents/player (no per-division override exists pre-build)
+  // The three numbers the organiser chose, carried into the build so what is
+  // built is what was shown. Null = the default ladder (nothing is sent).
+  shape?: ShapeInputs | null;
+  // Players kept from a hand-built draft: shown above the projection, counted in sizes.
+  handAdded?: CarriedMember[];
 }) {
+  const buildForm =
+    onBuild && roundId ? <BuildForm action={onBuild} roundId={roundId} shape={shape} /> : null;
   const [showSchedules, setShowSchedules] = useState(false);
   const names = useMemo(() => divisions.map((d) => d.name), [divisions]);
 
@@ -63,9 +75,11 @@ export function ContinuityPreview({
         schedule = { opponents: r.opponents, sos: r.sos, summary: summariseSchedule(r, sp, degree) };
       }
       const nameOf = new Map(members.map((m) => [m.discordId, m.displayName]));
-      return { name: d.name, tierPosition: d.tierPosition, divIdx, members, backCount, newCount, avgMmr, isRoundRobin, schedule, nameOf };
+      const handCount = handAdded.filter((h) => h.slotIndex === divIdx).length;
+      return { name: d.name, tierPosition: d.tierPosition, divIdx, members, backCount, newCount, avgMmr, isRoundRobin, schedule, nameOf, handCount, size: members.length + handCount };
     });
-  }, [divisions, showSchedules, defaultOpponentsPerPlayer]);
+  }, [divisions, showSchedules, defaultOpponentsPerPlayer, handAdded]);
+  const extremes = sizeExtremes(view.map((d) => ({ name: d.name, size: d.size })));
 
   return (
     <div style={{ display: "grid", gap: 14 }}>
@@ -81,20 +95,34 @@ export function ContinuityPreview({
             Show schedules
           </label>
         </div>
-        <p className="muted" style={{ fontSize: 11, margin: "6px 0 0" }}>
-          Returners hold their finish division (with promotion ↑ / relegation ↓); only newcomers fill gaps,
-          by MMR. Top division is a fixed 6, round-robin. Each row shows movement, last-season standing,
-          <strong> BMP</strong> (balatromp ranked) and our <strong>hidden MMR</strong> (right). To hand-move
-          anyone, build it and drag on the season page. Nothing here is saved.
+        {extremes && (
+          <p style={{ fontSize: 13, margin: "6px 0 0" }}>
+            Smallest: <strong>{extremes.smallest.name}</strong> ({extremes.smallest.size}). Largest:{" "}
+            <strong>{extremes.largest.name}</strong> ({extremes.largest.size}).
+          </p>
+        )}
+        <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>
+          Legendary is 6 players, round-robin. Nothing here is saved until you build it.
         </p>
-        <p style={{ fontSize: 11, margin: "6px 0 0", color: "var(--accent-2-text)" }}>
-          🔒 <strong>A returner only ever moves down by relegation</strong> — i.e. by actually finishing in the
-          bottom of their division. If the people who finished below them just didn&apos;t sign up again, they are
-          <strong> not</strong> the new bottom and they <strong>hold</strong> (tagged 🔒). The size-balancer (which
-          evens out division counts) <strong>only moves newcomers</strong>, never a returner. Gaps from no-shows are
-          filled by hand, not by auto-dropping someone who didn&apos;t earn it.
+        <p className="muted" style={{ fontSize: 12, margin: "4px 0 0" }}>
+          Returners only drop by relegation. Balancing only moves new players.
         </p>
       </div>
+
+      {handAdded.length > 0 && (
+        <div className="card" style={{ margin: 0 }}>
+          <strong style={{ fontSize: 13 }}>Added by hand, staying in:</strong>
+          <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 13 }}>
+            {handAdded.map((h) => (
+              <li key={h.discordId}>
+                {h.displayName}: {h.divisionName}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {buildForm}
 
       {/* Divisions */}
       {view.map((d) => (
@@ -102,7 +130,7 @@ export function ContinuityPreview({
           <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 6 }}>
             <RarityText position={d.tierPosition}>{d.name}</RarityText>{" "}
             <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
-              — {d.members.length} players ({d.backCount} back · {d.newCount} new) · avg MMR {d.avgMmr}
+              - {d.size} players ({d.backCount} back, {d.newCount} new{d.handCount > 0 ? `, ${d.handCount} by hand` : ""}) | avg MMR {d.avgMmr}
               {d.isRoundRobin ? " · round-robin" : ""}
               {d.schedule ? ` · SoS ${d.schedule.summary.minSos}–${d.schedule.summary.maxSos} (spread ${d.schedule.summary.spread})` : ""}
             </span>
@@ -171,29 +199,40 @@ export function ContinuityPreview({
         </div>
       ))}
 
-      {/* Commit: turn this projection into a real draft season, then drag-edit it. */}
-      {onBuild && roundId && (
-        <form action={onBuild} className="card" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", borderColor: "var(--success)" }}>
-          <input type="hidden" name="roundId" value={roundId} />
-          <input type="hidden" name="moves" value="{}" />
-          <strong style={{ color: "var(--success)" }}>Open this to drag &amp; edit</strong>
-          <input
-            name="subtitle"
-            placeholder="Subtitle (optional)"
-            style={{ padding: "3px 8px", fontSize: 13, flex: "0 1 220px" }}
-          />
-          <ConfirmButton
-            message="Open the editable arrangement? This creates next season as a DRAFT (not live) so you can drag players between divisions. Nothing goes live until you activate."
-            style={{ marginLeft: "auto", padding: "5px 14px", fontWeight: 600 }}
-          >
-            ✏️ Edit these groupings →
-          </ConfirmButton>
-          <span className="muted" style={{ fontSize: 11, flexBasis: "100%" }}>
-            Opens one editable page: drag players between divisions (saves automatically), then activate.
-            Share that page with whoever&apos;s arranging — it&apos;s the only thing they touch.
-          </span>
-        </form>
-      )}
+      {buildForm}
     </div>
+  );
+}
+
+// One build form, shown above and below the projection. The shape (when chosen)
+// rides along as hidden inputs so the build matches what was previewed.
+function BuildForm({
+  action,
+  roundId,
+  shape,
+}: {
+  action: (formData: FormData) => void | Promise<void>;
+  roundId: string;
+  shape: ShapeInputs | null;
+}) {
+  return (
+    <form action={action} className="card card-success" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+      <input type="hidden" name="roundId" value={roundId} />
+      <input type="hidden" name="moves" value="{}" />
+      {shape && (
+        <>
+          <input type="hidden" name="rare" value={shape.rare} />
+          <input type="hidden" name="uncommon" value={shape.uncommon} />
+          <input type="hidden" name="common" value={shape.common} />
+        </>
+      )}
+      <input name="subtitle" placeholder="Subtitle (optional)" style={{ padding: "3px 8px", fontSize: 13, flex: "0 1 220px" }} />
+      <ConfirmButton
+        message="Create next season as a draft? It is not live. You can drag players between divisions, then activate."
+        style={{ marginLeft: "auto", padding: "5px 14px", fontWeight: 600 }}
+      >
+        Build the draft
+      </ConfirmButton>
+    </form>
   );
 }

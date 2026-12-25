@@ -18,10 +18,18 @@ import { ContinuityPreview } from "@/components/ContinuityPreview";
 import { DraftArranger } from "@/components/DraftArranger";
 import { owenLadder } from "@/lib/season-plan";
 import { DEFAULT_SEED } from "@/lib/mmr-recompute";
-import { loadContinuityPlacement } from "@/lib/loaders/continuity";
+import {
+  loadContinuityPlacement,
+  loadDraftDivisions,
+  loadHandAddedMembers,
+  loadPriorShape,
+} from "@/lib/loaders/continuity";
+import { SeasonShapePicker } from "@/components/SeasonShapePicker";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { parseShapeParams, shapeQuery, slotsFromShape, standardShapeInputs, tierCounts } from "@/lib/season-shape-core";
 import { absorbSignupsIntoDraft } from "@/lib/build-season-continuity";
 import { getPlacementRules } from "@/lib/placement-rules";
-import { buildContinuitySeason, reopenSignupRound, savePlacementRules } from "./actions";
+import { buildContinuitySeason, relayDraft, reopenSignupRound, savePlacementRules } from "./actions";
 import { Callout } from "@/components/Callout";
 
 export const dynamic = "force-dynamic";
@@ -35,11 +43,23 @@ export default async function PlacementPreviewPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ basis?: string; err?: string }>;
+  searchParams: Promise<{
+    basis?: string;
+    err?: string;
+    ok?: string;
+    divs?: string;
+    placed?: string;
+    kept?: string;
+    rare?: string | string[];
+    uncommon?: string | string[];
+    common?: string | string[];
+  }>;
 }) {
   await requireAdmin();
   const { id } = await params;
-  const { basis, err } = await searchParams;
+  const { basis, err, ok: okFlag, divs, placed, kept, rare, uncommon, common } = await searchParams;
+  // Divisions per tier chosen on the card. Null = the default ladder.
+  const shape = parseShapeParams({ rare, uncommon, common });
   // Default to the current-season basis (returners keep their finish, new
   // signups slot in by MMR). The old "fresh sort" view was confusing now that
   // the league has history; it's still reachable via ?basis=fresh as an escape
@@ -50,6 +70,28 @@ export default async function PlacementPreviewPage({
   if (!round) notFound();
 
   const rules = await getPlacementRules();
+
+  // Result of the last action, shown above everything else.
+  const errText =
+    err === "no-season"
+      ? "No active season to base this on."
+      : err === "bad-shape"
+        ? "Pick a whole number from 1 to 8 for every tier."
+        : err === "cannot-relay"
+          ? "This season can't be laid out again. It is live, finished, or already has matches."
+          : err === "not-standard"
+            ? "This draft has its own set of tiers, so it can't be laid out again here."
+            : err
+              ? "Couldn't build the season. Try again."
+              : null;
+  const notice: ReactNode = errText ? (
+    <Callout type="danger" style={{ fontSize: 13 }}>{errText}</Callout>
+  ) : okFlag === "relaid" ? (
+    <Callout type="success" style={{ fontSize: 13 }}>
+      Laid out again: {Number(divs) || 0} divisions, {Number(placed) || 0} players placed
+      {Number(kept) > 0 ? `, ${Number(kept)} added by hand kept` : ""}.
+    </Callout>
+  ) : null;
 
   // Resolve the round's resulting season: a DRAFT we can edit, or LIVE/ended.
   let draftSeasonId: string | null = null;
@@ -77,44 +119,132 @@ export default async function PlacementPreviewPage({
 
   let body: ReactNode;
   let pill: ReactNode;
+  let relayPreview = false;
 
-  if (editorSeasonId) {
-    pill = <span className="pill" style={{ background: "rgba(46,204,113,0.18)", color: "var(--flash-success-text)" }}>editing draft</span>;
-    body = <DraftArranger seasonId={editorSeasonId} roundId={round.id} />;
+  const previewHref = `/admin/signups/${round.id}/preview?basis=current`;
+  const infoPill = (text: string) => (
+    <span className="pill" style={{ background: "rgba(118,199,255,0.2)", color: "var(--flash-info-text)" }}>{text}</span>
+  );
+
+  if (mode === "current" && editorSeasonId) {
+    // A draft exists. With no numbers chosen: the editor, with the shape card
+    // folded away above it. With numbers: a read-only preview of a re-lay.
+    const draftDivisions = await loadDraftDivisions(editorSeasonId);
+    const draftInputs = standardShapeInputs(tierCounts(draftDivisions));
+    const draftPlayers = draftDivisions.reduce((s, d) => s + d.memberCount, 0);
+    const priorInputs = standardShapeInputs(await loadPriorShape());
+    const sameAsLastHref = priorInputs ? `${previewHref}&${shapeQuery(priorInputs)}` : null;
+
+    if (shape && draftInputs) {
+      relayPreview = true;
+      const slots = slotsFromShape(shape);
+      const [continuity, handAdded] = await Promise.all([
+        loadContinuityPlacement(round.id, slots),
+        loadHandAddedMembers(round.id, editorSeasonId, slots),
+      ]);
+      const chosen = standardShapeInputs(shape) ?? draftInputs;
+      if (continuity === "NO_ROUND" || continuity === "NO_SEASON") {
+        pill = infoPill("re-lay preview");
+        body = <div className="card">Couldn&apos;t load the projection.</div>;
+      } else {
+        pill = infoPill("re-lay preview, nothing saved");
+        body = (
+          <>
+            <SeasonShapePicker
+              key={shapeQuery(chosen)}
+              initial={chosen}
+              lastSeason={priorInputs}
+              sameAsLastHref={sameAsLastHref}
+              playerCount={continuity.returnerCount + continuity.rookieCount + handAdded.length}
+              topFixedSize={rules.topFixedSize}
+            >
+              <form action={relayDraft} style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <input type="hidden" name="roundId" value={round.id} />
+                <input type="hidden" name="rare" value={chosen.rare} />
+                <input type="hidden" name="uncommon" value={chosen.uncommon} />
+                <input type="hidden" name="common" value={chosen.common} />
+                <ConfirmButton message="Re-lay this draft? Everyone is placed again from last season's results. Moves you made by hand are lost, and per-division settings go back to the defaults. People you added by hand stay in.">
+                  Re-lay this draft
+                </ConfirmButton>
+                <Link href={previewHref}>Back to the draft</Link>
+              </form>
+            </SeasonShapePicker>
+            <ContinuityPreview
+              divisions={continuity.divisions}
+              returnerCount={continuity.returnerCount}
+              rookieCount={continuity.rookieCount}
+              basedOnSeason={continuity.basedOnSeason}
+              defaultOpponentsPerPlayer={rules.defaultOpponentsPerPlayer}
+              handAdded={handAdded}
+            />
+          </>
+        );
+      }
+    } else {
+      pill = <span className="pill" style={{ background: "rgba(46,204,113,0.18)", color: "var(--flash-success-text)" }}>editing draft</span>;
+      body = (
+        <>
+          {draftInputs && (
+            <details style={{ marginBottom: 12 }}>
+              <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 13 }}>How many divisions? Lay the draft out again</summary>
+              <SeasonShapePicker
+                key={shapeQuery(draftInputs)}
+                initial={draftInputs}
+                lastSeason={priorInputs}
+                sameAsLastHref={sameAsLastHref}
+                playerCount={draftPlayers}
+                topFixedSize={rules.topFixedSize}
+                submitLabel="Preview"
+              />
+            </details>
+          )}
+          <DraftArranger seasonId={editorSeasonId} roundId={round.id} />
+        </>
+      );
+    }
   } else if (mode === "current") {
-    // Read-only continuity projection (no draft yet / empty). Doesn't touch loadBuildSeasonPage.
-    const continuity = await loadContinuityPlacement(round.id);
+    // No draft yet (or an empty one): the read-only projection.
+    const [continuity, priorShape] = await Promise.all([
+      loadContinuityPlacement(round.id, shape ? slotsFromShape(shape) : undefined),
+      loadPriorShape(),
+    ]);
     const ok = continuity !== "NO_ROUND" && continuity !== "NO_SEASON" && continuity != null;
     const count = ok ? continuity.returnerCount + continuity.rookieCount : 0;
-    pill = <span className="pill" style={{ background: "rgba(118,199,255,0.2)", color: "var(--flash-info-text)" }}>{count} signups · dry run</span>;
-    body =
-      continuity === "NO_SEASON" ? (
-        // No active season to carry placement over from — this is a first
-        // season (or a rebuild with no history). Continuity can't apply, so
-        // send them to the manual setup (rate players + pick the tier shape).
-        // This is the ONLY place /build is surfaced now — it's the first-season
-        // fallback, not a competing "build" path.
+    pill = infoPill(`${count} signups, dry run`);
+    if (continuity === "NO_SEASON") {
+      // No active season to carry placement over from: a first season (or a
+      // rebuild with no history). Send them to the manual setup, the only place
+      // /build is surfaced.
+      body = (
         <div className="card" style={{ display: "grid", gap: 10 }}>
           <strong>No previous season to carry placement over from</strong>
           <p className="muted" style={{ fontSize: 13, margin: 0 }}>
-            This looks like a first season (or there&apos;s no active season to base continuity on). Set the
-            divisions up by hand — rate the players and pick the tier shape.
+            This looks like a first season. Set the divisions up by hand: rate the players and pick the tier shape.
           </p>
           <Link href={`/admin/signups/${round.id}/build`}>
-            <Button type="button"><strong>Set up divisions manually →</strong></Button>
+            <Button type="button"><strong>Set up divisions manually</strong></Button>
           </Link>
         </div>
-      ) : !ok ? (
-        <div className="card">Couldn&apos;t load the round.</div>
-      ) : count === 0 ? (
-        <div className="card">No signups yet — once people join, their projected placement shows here.</div>
-      ) : (
+      );
+    } else if (!ok) {
+      body = <div className="card">Couldn&apos;t load the round.</div>;
+    } else if (count === 0) {
+      body = <div className="card">No signups yet. Once people join, their projected placement shows here.</div>;
+    } else {
+      const chosen =
+        (shape ? standardShapeInputs(shape) : standardShapeInputs(tierCounts(continuity.divisions))) ??
+        { rare: 3, uncommon: 3, common: 3 };
+      const priorInputs = standardShapeInputs(priorShape);
+      body = (
         <>
-          {err && (
-            <Callout type="danger" style={{ fontSize: 13 }}>
-              {err === "no-season" ? "No active season to base this on." : "Couldn't build the season — try again."}
-            </Callout>
-          )}
+          <SeasonShapePicker
+            key={shapeQuery(chosen)}
+            initial={chosen}
+            lastSeason={priorInputs}
+            sameAsLastHref={priorInputs ? `${previewHref}&${shapeQuery(priorInputs)}` : null}
+            playerCount={count}
+            topFixedSize={rules.topFixedSize}
+          />
           <ContinuityPreview
             divisions={continuity.divisions}
             returnerCount={continuity.returnerCount}
@@ -123,9 +253,11 @@ export default async function PlacementPreviewPage({
             roundId={round.id}
             onBuild={buildContinuitySeason}
             defaultOpponentsPerPlayer={rules.defaultOpponentsPerPlayer}
+            shape={shape ? chosen : null}
           />
         </>
       );
+    }
   } else {
     // Fresh basis — needs the player list.
     const result = await loadBuildSeasonPage(id);
@@ -189,20 +321,15 @@ export default async function PlacementPreviewPage({
             </form>
           </div>
         )}
+        {notice}
         <p className="muted">
-          {editorSeasonId ? (
-            <>
-              This is the draft for next season — <strong>drag players between divisions, it saves automatically</strong>.
-              Share this page with whoever&apos;s arranging. Nothing goes live until you start the season.
-            </>
+          {editorSeasonId && !relayPreview ? (
+            <>Drag players between divisions. It saves by itself, and nothing goes live until you start the season.</>
           ) : (
-            <>
-              How next season builds from the current one: returners keep their finish, new signups slot in by MMR.
-              Click <strong>Edit these groupings</strong> to turn it into an editable draft. Nothing is saved until you do.
-            </>
+            <>Returners keep their finish and new signups slot in by MMR. Nothing is saved until you build the draft.</>
           )}
         </p>
-
+        {body}
         {mode === "current" && (
           <details className="card" style={{ padding: 12 }}>
             <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 13 }}>
@@ -243,8 +370,6 @@ export default async function PlacementPreviewPage({
             </p>
           </details>
         )}
-
-        {body}
       </main>
     </>
   );

@@ -9,6 +9,8 @@ import { buildSeasonFromContinuity } from "@/lib/build-season-continuity";
 import { buildSignupPayload, loadRoundSeasonScheduledStart } from "@/lib/signup-discord";
 import { editChannelMessage } from "@/lib/discord";
 import { setPlacementRules } from "@/lib/placement-rules";
+import { parseShapeParams } from "@/lib/season-shape-core";
+import type { TierConfig } from "@/lib/season-plan";
 
 // Save the promotion/relegation + structure rules from the preview page, then
 // reload so the projection reflects them.
@@ -70,7 +72,7 @@ export async function buildContinuitySeason(formData: FormData) {
   const roundId = String(formData.get("roundId") ?? "");
   if (!roundId) return;
 
-  let moves: Record<string, number> = {};
+  const moves: Record<string, number> = {};
   try {
     const parsed = JSON.parse(String(formData.get("moves") ?? "{}"));
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -85,13 +87,18 @@ export async function buildContinuitySeason(formData: FormData) {
 
   const subtitleRaw = String(formData.get("subtitle") ?? "").trim();
 
+  // The numbers shown on the preview ride along; none chosen = the default ladder.
+  const shape = readShape(formData);
+
   const result = await buildSeasonFromContinuity({
     roundId,
     moves,
     subtitle: subtitleRaw.length > 0 ? subtitleRaw : null,
     actor: actorFromAdminUser(user),
+    ...(shape ? { shape } : {}),
   });
 
+  if (result === "NOT_STANDARD") redirect(`/admin/signups/${roundId}/preview?basis=current&err=not-standard`);
   if (result === "NO_SEASON") redirect(`/admin/signups/${roundId}/preview?basis=current&err=no-season`);
   if (result === "ALREADY_BUILT") {
     // The target season is already live/finished — go view it.
@@ -104,4 +111,47 @@ export async function buildContinuitySeason(formData: FormData) {
   revalidatePath("/admin/seasons");
   // Back to the preview — now populated, so it renders the editor inline.
   redirect(`/admin/signups/${roundId}/preview?basis=current`);
+}
+
+// rare / uncommon / common from a form; null when any is missing or not a number.
+function readShape(formData: FormData): TierConfig[] | null {
+  const field = (k: string) => {
+    const v = formData.get(k);
+    return typeof v === "string" ? v : null;
+  };
+  return parseShapeParams({ rare: field("rare"), uncommon: field("uncommon"), common: field("common") });
+}
+
+// Lay the existing draft out again with the chosen number of divisions. Places
+// everyone from last season's results again; hand moves are lost, people added by
+// hand stay. The service refuses a live, ended, locked or already-played season.
+export async function relayDraft(formData: FormData) {
+  const { user } = await requireAdmin();
+
+  const roundId = String(formData.get("roundId") ?? "");
+  if (!roundId) return;
+  const back = `/admin/signups/${roundId}/preview?basis=current`;
+
+  // Never fall back to the default ladder: a re-lay needs the numbers that were previewed.
+  const shape = readShape(formData);
+  if (!shape) redirect(`${back}&err=bad-shape`);
+
+  const round = await prisma.signupRound.findUnique({ where: { id: roundId }, select: { resultingSeasonId: true } });
+  if (!round?.resultingSeasonId) redirect(`${back}&err=cannot-relay`);
+
+  const result = await buildSeasonFromContinuity({
+    roundId,
+    moves: {},
+    actor: actorFromAdminUser(user),
+    shape,
+  });
+
+  if (result === "NOT_STANDARD") redirect(`${back}&err=not-standard`);
+  if (result === "NO_SEASON") redirect(`${back}&err=no-season`);
+  if (result === "ALREADY_BUILT") redirect(`${back}&err=cannot-relay`);
+  if (!result || result.mode !== "populate") redirect(`${back}&err=build-failed`);
+
+  revalidatePath("/admin/signups");
+  revalidatePath("/admin/seasons");
+  redirect(`${back}&ok=relaid&divs=${result.divisionCount}&placed=${result.playersPlaced}&kept=${result.carriedOver}`);
 }
