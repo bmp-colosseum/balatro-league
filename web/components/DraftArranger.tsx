@@ -8,13 +8,12 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { DraggableDivisionsEditor, type EditorMember, type EditorTier } from "@/components/DraggableDivisionsEditor";
-import { ConfirmButton } from "@/components/ConfirmButton";
+import { StartSeasonForm } from "@/components/StartSeasonForm";
 import { loadAdminSeasonDetail } from "@/lib/loaders/admin";
 import { loadContinuityPlacement } from "@/lib/loaders/continuity";
 import { getPlacementRules } from "@/lib/placement-rules";
 import { slotsFromDivisions } from "@/lib/season-shape-core";
 import { tierColors } from "@/lib/tier-colors";
-import { activateSeason } from "@/app/admin/seasons/actions";
 
 export async function DraftArranger({ seasonId, roundId }: { seasonId: string; roundId?: string }) {
   const adminData = await loadAdminSeasonDetail(seasonId, {
@@ -172,17 +171,9 @@ export async function DraftArranger({ seasonId, roundId }: { seasonId: string; r
       <div className="card card-accent" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <strong style={{ color: "var(--accent)" }}>Draft — not live</strong>
         <span className="muted" style={{ fontSize: 12 }}>
-          Drag any player into any division — it saves automatically. Nothing goes live until you activate.
+          Tick players and move them together, or drag one at a time. Changes save by themselves. Nothing goes live until you start the season.
         </span>
-        <form action={activateSeason} style={{ marginLeft: "auto" }}>
-          <input type="hidden" name="id" value={season.id} />
-          <ConfirmButton
-            message="Activate this season? It goes LIVE — divisions lock in, Discord roles/channels get set up, and the season starts."
-            style={{ padding: "5px 14px", fontWeight: 600 }}
-          >
-            Activate season →
-          </ConfirmButton>
-        </form>
+        <StartSeasonForm seasonId={season.id} style={{ marginLeft: "auto" }} />
       </div>
       <DraggableDivisionsEditor
         key={remountKey}

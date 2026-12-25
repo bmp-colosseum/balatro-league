@@ -4,6 +4,7 @@ import { loadAdminSeasonsIndex } from "@/lib/loaders/admin";
 import { SiteNav } from "@/components/SiteNav";
 import { Button } from "@/components/ui/button";
 import { SubmitButton } from "@/components/SubmitButton";
+import { StartSeasonForm } from "@/components/StartSeasonForm";
 import { Input } from "@/components/ui/input";
 import { FormSelect } from "@/components/FormSelect";
 import { AdminNav } from "@/components/AdminNav";
@@ -11,7 +12,6 @@ import { LocalDateTimeField } from "@/components/LocalDateTimeField";
 import { DatePickerField } from "@/components/DatePickerField";
 import { Callout } from "@/components/Callout";
 import {
-  activateSeason,
   archiveSeason,
   createSeason,
   deleteSeason,
@@ -477,10 +477,7 @@ function LifecycleActions({
             </form>
           </div>
         ) : null}
-        <form action={activateSeason}>
-          <input type="hidden" name="id" value={season.id} />
-          <SubmitButton><strong>Start season →</strong></SubmitButton>
-        </form>
+        <StartSeasonForm seasonId={season.id} />
         <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
           {playerCount} player{playerCount === 1 ? "" : "s"} placed. Starting makes this the active season for /standings and /report.
         </div>

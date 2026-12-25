@@ -50,7 +50,7 @@ export async function moveMembersToDivision(
       }
       const divisions = await tx.division.findMany({
         where: { seasonId: input.seasonId },
-        orderBy: { name: "asc" },
+        orderBy: [{ tier: { position: "asc" } }, { groupNumber: "asc" }],
         select: { id: true, name: true, discordRoleId: true },
       });
       const rows = await tx.divisionMember.findMany({

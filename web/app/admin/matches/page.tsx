@@ -181,7 +181,7 @@ export default async function AdminMatchesPage({ searchParams }: { searchParams:
           <FlashToast messages={OK_MSG} />
         </Suspense>
 
-        {!data.hasSeason && <Callout type="info">No seasons yet -- create one on Season tools.</Callout>}
+        {!data.hasSeason && <Callout type="info">No seasons yet -- create one under Season, Seasons.</Callout>}
 
         {data.hasSeason && (
           <>

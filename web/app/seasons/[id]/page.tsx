@@ -10,6 +10,7 @@ import { SiteNav } from "@/components/SiteNav";
 import { Callout } from "@/components/Callout";
 import { Button } from "@/components/ui/button";
 import { SubmitButton } from "@/components/SubmitButton";
+import { StartSeasonForm } from "@/components/StartSeasonForm";
 import { Input } from "@/components/ui/input";
 import { FormSelect } from "@/components/FormSelect";
 import { DraggableDivisionsEditor, type EditorMember, type EditorTier } from "@/components/DraggableDivisionsEditor";
@@ -27,7 +28,6 @@ import { listGuildTextChannels } from "@/lib/discord";
 import { formatSeasonLabel } from "@/lib/format-season";
 import { setFinalGlobalRank } from "./actions";
 import {
-  activateSeason,
   clearSeasonScheduledStart,
   deleteSeason,
   finalizeSignupsForSeason,
@@ -853,10 +853,7 @@ function LifecycleActions({
             </form>
           </div>
         ) : null}
-        <form action={activateSeason} style={{ display: "inline-flex" }}>
-          <input type="hidden" name="id" value={season.id} />
-          <SubmitButton><strong>Start season →</strong></SubmitButton>
-        </form>
+        <StartSeasonForm seasonId={season.id} />
         <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
           {playerCount} {playerCount === 1 ? "player" : "players"} placed. Starting makes this the active season for /standings and /report.
         </div>

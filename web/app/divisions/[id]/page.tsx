@@ -171,8 +171,8 @@ export default async function PublicDivisionPage({
           <div className="card admin-jump-v2" style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", fontSize: 13, padding: "8px 12px", marginBottom: 12 }}>
             <strong>Admin</strong>
             <a href="#admin-tools">Jump to division tools</a>
-            <Link href={`/admin/matches?division=${id}`}>Matches in this division</Link>
-            <Link href="/admin/season-tools">Season tools</Link>
+            <Link href={`/admin/matches?division=${id}&status=all`}>Matches in this division</Link>
+            <Link href="/admin/season-tools">Season checklist</Link>
           </div>
         )}
         {/* v2 "Card Table" hero: division identity in the pixel face
