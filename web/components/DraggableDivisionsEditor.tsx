@@ -474,7 +474,7 @@ export function DraggableDivisionsEditor({
         setEverSaved(true);
       } catch (err) {
         console.warn("[draggable-divisions] undo failed:", err);
-        const rest: UndoRecord = { single: rec.single, steps: remaining };
+        const rest: UndoRecord = { single: rec.single, steps: remaining, note: "Undo stopped partway. Press Undo to try the rest again." };
         writeLastMove(seasonId, rest);
         setLastMove(rest);
         setSaveError("undo didn't save");
@@ -573,7 +573,11 @@ export function DraggableDivisionsEditor({
         .dd-cols { display: grid; grid-template-columns: ${COLS}; }
         .dd-tick { display: flex; align-items: center; justify-content: center; cursor: pointer; }
         @media (max-width: 639px) {
-          .dd-cols { grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.2fr) 104px; }
+          .dd-cols { grid-template-columns: 36px minmax(0, 1fr) 104px; }
+          .dd-row > .dd-tick, .dd-row > .dd-move { grid-row: 1 / span 2; }
+          .dd-row > .dd-last { grid-column: 2; grid-row: 2; }
+          .dd-row > .dd-move { grid-column: 3; }
+          .dd-head-last { display: none; }
           .dd-hide-sm { display: none !important; }
           .dd-row { min-height: 44px; }
           .dd-tick { min-height: 44px; min-width: 36px; }
@@ -596,9 +600,10 @@ export function DraggableDivisionsEditor({
           minHeight: 20,
           flexWrap: "wrap",
           marginBottom: 4,
+          background: "var(--bg)",
         }}
       >
-        <label style={{ display: "flex", alignItems: "center", gap: 5, marginRight: "auto" }}>
+        <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 5, marginRight: "auto" }}>
           <input type="checkbox" checked={showSchedules} onChange={(e) => setShowSchedules(e.target.checked)} />
           📅 Show schedules
         </label>
@@ -733,7 +738,7 @@ export function DraggableDivisionsEditor({
                           <span />
                           <span>Player</span>
                           <span className="dd-hide-sm" style={{ textAlign: "right" }} title="Hidden league MMR">MMR</span>
-                          <span>Last season</span>
+                          <span className="dd-head-last">Last season</span>
                           <span className="dd-hide-sm" title="balatromp ranked MMR (current) · all-time peak">BMP · peak</span>
                           <span className="dd-hide-sm" style={{ textAlign: "right" }} title="Overall finish last season (1 = top across all divisions)">Finish</span>
                           <span>Move</span>
@@ -806,7 +811,7 @@ export function DraggableDivisionsEditor({
                                 }}
                               />
                               {/* Last season: movement + static outcome badge + prior division + record + points + floor warning */}
-                              <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, overflow: "hidden" }}>
+                              <span className="dd-last" style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, overflow: "hidden" }}>
                                 <MovementMark member={m} currentGlobalIndex={d.globalIndex} />
                                 <PriorOutcomeBadge member={m} />
                                 <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>

@@ -811,7 +811,7 @@ html[data-ui="v2"] .card-header {
    three "filled" looks MASTER.md defines (primary/secondary/destructive)
    get the chunky shadow + press; outline/ghost/link stay as Tailwind themed
    them via the --color-* repoint above. */
-html[data-ui="v2"] button:not([data-slot="button"]) {
+html[data-ui="v2"] button:not([data-slot="button"]):where(:not(.link-action)) {
   font-family: var(--font-display-v2), var(--font-pixel), sans-serif;
   font-weight: 400; /* Jersey 10 ships one weight; faux bold blurs pixel fonts */
   font-size-adjust: 0.58; /* Jersey 10 is condensed: normalise its x-height so set sizes read as intended */
@@ -831,7 +831,7 @@ html[data-ui="v2"] button.danger:not([data-slot="button"]) {
   background: var(--rare);
   color: #0b1b1a;
 }
-html[data-ui="v2"] button:not([data-slot="button"]):active {
+html[data-ui="v2"] button:not([data-slot="button"]):where(:not(.link-action)):active {
   transform: translateY(3px);
   box-shadow: none;
 }

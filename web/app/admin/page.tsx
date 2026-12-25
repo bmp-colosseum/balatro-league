@@ -63,7 +63,7 @@ export default async function AdminHome() {
         <h2>Home</h2>
 
         <h3 style={{ marginBottom: 6 }}>Do this next</h3>
-        <div className="grid grid-2">
+        <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(320px, 100%), 1fr))" }}>
           {thisStep && <NextStepCard label="This season" step={thisStep} />}
           {nextStep && <NextStepCard label="Next season" step={nextStep} />}
         </div>

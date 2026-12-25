@@ -228,7 +228,7 @@ export async function buildSeasonFromContinuity(
 
       // First lock the ROUND row (a no-op update) and read its pointer fresh, so two
       // admins building at once take turns instead of each creating a season.
-      await tx.signupRound.updateMany({ where: { id: roundId }, data: { status: round.status } });
+      await tx.signupRound.updateMany({ where: { id: roundId }, data: { id: roundId } });
       const resultingSeasonId =
         (await tx.signupRound.findUnique({ where: { id: roundId }, select: { resultingSeasonId: true } }))
           ?.resultingSeasonId ?? null;

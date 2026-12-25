@@ -91,7 +91,7 @@ export function ContinuityPreview({
           <span className="muted" style={{ fontSize: 12 }}>
             {returnerCount + rookieCount} players · {returnerCount} returning · {rookieCount} new · {divisions.length} divisions
           </span>
-          <label style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 5, marginLeft: "auto" }}>
+          <label style={{ fontSize: 13, display: "flex", flexDirection: "row", alignItems: "center", gap: 5, marginLeft: "auto" }}>
             <input type="checkbox" checked={showSchedules} onChange={(e) => setShowSchedules(e.target.checked)} />
             Show schedules
           </label>
@@ -232,7 +232,7 @@ function BuildForm({
       <input name="subtitle" placeholder="Subtitle (optional)" style={{ padding: "3px 8px", fontSize: 13, flex: "0 1 220px" }} />
       <DirtyGate>
         <ConfirmButton
-          message={`Create next season as a draft with ${divisionCount} divisions? It is not live. You can drag players between divisions, then activate.`}
+          message={`Create next season as a draft with ${divisionCount} divisions? It is not live. You can move players around, then start it.`}
           style={{ padding: "5px 14px", fontWeight: 600 }}
         >
           Build the draft
