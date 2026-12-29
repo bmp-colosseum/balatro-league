@@ -8,7 +8,7 @@ import "server-only";
 // the floor protects returners from being dropped. One MMR scale (stored hidden
 // MMR else BMP peak ×1.5). Pure projection; nothing is written.
 
-import type { Player, Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { formatSeasonLabel } from "@/lib/format-season";
 import { owenLadder } from "@/lib/season-plan";
@@ -20,7 +20,8 @@ import {
   type CarriedMember,
   type LadderSlot,
 } from "@/lib/season-shape-core";
-import { computeStandings } from "@/lib/standings";
+import { loadManyDivisionStandings } from "@/lib/standings-cache";
+import { seasonFinishes, type SeasonFinish } from "@/lib/season-finish-core";
 import { getPlacementRules } from "@/lib/placement-rules";
 import { isActiveBan, nextSeasonNumber } from "@/lib/bans";
 import {
@@ -46,7 +47,50 @@ export interface ContinuityResult {
 const BASE_SEASON_WHERE = { OR: [{ isActive: true }, { endedAt: { not: null } }] } satisfies Prisma.SeasonWhereInput;
 const BASE_SEASON_ORDER = [{ isActive: "desc" }, { number: "desc" }] satisfies Prisma.SeasonOrderByWithRelationInput[];
 
-const NO_MOVES = { promoteCount: 0, relegateCount: 0 };
+const HOLD: SeasonFinish = { divisionId: "", standingRank: 1, divSize: 1, promoteCount: 0, relegateCount: 0, standing: null };
+
+// Everyone's finish in each of these seasons, keyed by season then player. Rows come
+// from the official standings loader (scoring mode, tiebreak, shootouts), so the
+// players who move here are the ones standings and season end say move.
+async function loadSeasonFinishes(seasonIds: string[]): Promise<Map<string, Map<string, SeasonFinish>>> {
+  if (seasonIds.length === 0) return new Map();
+  const divisions = await prisma.division.findMany({
+    where: { seasonId: { in: seasonIds } },
+    orderBy: [{ tier: { position: "asc" } }, { groupNumber: "asc" }],
+    select: {
+      id: true,
+      seasonId: true,
+      promoteCount: true,
+      relegateCount: true,
+      members: { where: { status: "ACTIVE" }, select: { playerId: true } },
+    },
+  });
+  const rowsByDivision = await loadManyDivisionStandings(divisions.map((d) => d.id));
+  return new Map(
+    seasonIds.map((seasonId) => [
+      seasonId,
+      seasonFinishes(
+        divisions
+          .filter((d) => d.seasonId === seasonId)
+          .map((d) => ({
+            divisionId: d.id,
+            promoteCount: d.promoteCount,
+            relegateCount: d.relegateCount,
+            activePlayerIds: d.members.map((m) => m.playerId),
+            rows: (rowsByDivision.get(d.id) ?? []).map((r) => ({
+              playerId: r.player.id,
+              rank: r.rank ?? 0,
+              wins: r.wins,
+              draws: r.draws,
+              losses: r.losses,
+              points: r.points,
+              played: r.played,
+            })),
+          })),
+      ),
+    ]),
+  );
+}
 
 // Divisions per tier in the base season, top tier first (empty when there is none).
 export async function loadPriorShape(): Promise<{ name: string; divisionCount: number }[]> {
@@ -85,15 +129,7 @@ export async function loadContinuityPlacement(
         orderBy: [{ tier: { position: "asc" } }, { groupNumber: "asc" }],
         include: {
           tier: true,
-          members: { where: { status: "ACTIVE" }, include: { player: { select: { id: true, displayName: true } } } },
-          matches: {
-            // Both BO2 league matches AND the BO1 showdown/shootout tiebreakers,
-            // so standings reflect who actually won the tiebreaker (e.g. Toying
-            // beating Piton in the showdown promotes Toying, not the alphabetical
-            // fallback). Split by format below.
-            where: { status: "CONFIRMED", format: { in: ["LEAGUE_BO2", "SHOOTOUT_BO1"] } },
-            select: { playerAId: true, playerBId: true, gamesWonA: true, gamesWonB: true, winnerId: true, format: true },
-          },
+          members: { where: { status: "ACTIVE" }, select: { playerId: true } },
         },
       },
     },
@@ -103,9 +139,6 @@ export async function loadContinuityPlacement(
   // playerId -> active-season division index (0 = top).
   const divIndexByPlayer = new Map<string, number>();
   activeSeason.divisions.forEach((d, i) => d.members.forEach((m) => divIndexByPlayer.set(m.playerId, i)));
-  const divSizeByIndex = activeSeason.divisions.map((d) => d.members.length);
-  // How many move is each division's own stored count, the same as season end.
-  const movesByIndex = activeSeason.divisions.map((d) => ({ promoteCount: d.promoteCount, relegateCount: d.relegateCount }));
 
   // Build the NEXT season on Owen's fixed ladder (Legendary + Rare/Unc/Common,
   // sized to the signup count) — not the current season's shape. Map each active
@@ -119,19 +152,8 @@ export async function loadContinuityPlacement(
     slots && slots.length > 0 ? [...slots] : slotsFromShape(owenLadder(round.signups.length));
   const owenIndexForActive = activeSeason.divisions.map((d) => slotForDivision(owenDivs, d.tier.name, d.groupNumber));
 
-  // Current standing per player (rank + record) from confirmed matches.
-  const standingByPlayer = new Map<string, { rank: number; record: string; points: number }>();
-  for (const d of activeSeason.divisions) {
-    const divPlayers = d.members.map((m) => m.player) as unknown as Player[];
-    const bo2 = d.matches.filter((m) => m.format === "LEAGUE_BO2");
-    const shootouts = d.matches
-      .filter((m) => m.format === "SHOOTOUT_BO1" && m.winnerId)
-      .map((m) => ({ playerAId: m.playerAId, playerBId: m.playerBId, winnerId: m.winnerId! }));
-    const rows = computeStandings(divPlayers, bo2, shootouts);
-    for (const r of rows) {
-      if (r.played > 0) standingByPlayer.set(r.player.id, { rank: r.rank ?? 0, record: `${r.wins}-${r.draws}-${r.losses}`, points: r.points });
-    }
-  }
+  // Everyone's finish in the base season.
+  const finishByPlayer = (await loadSeasonFinishes([activeSeason.id])).get(activeSeason.id) ?? new Map<string, SeasonFinish>();
 
   const discordIds = round.signups.map((s) => s.discordId);
   const [players, nextSeason] = await Promise.all([
@@ -194,59 +216,30 @@ export async function loadContinuityPlacement(
         .filter((id): id is string => !!id && !activePlayerIds.has(id)),
     ),
   ];
-  const gapReturner = new Map<string, { owenIndex: number; standingRank: number; divSize: number; promoteCount: number; relegateCount: number; standing: { rank: number; record: string; points: number } | null }>();
+  const gapReturner = new Map<string, { owenIndex: number; finish: SeasonFinish }>();
   if (gapIds.length) {
     // Their memberships across ENDED seasons, newest season first.
     const priorMemberships = await prisma.divisionMember.findMany({
       where: { playerId: { in: gapIds }, division: { season: { isActive: false, NOT: { id: activeSeason.id } } } },
       select: {
         playerId: true,
-        division: { select: { id: true, groupNumber: true, tier: { select: { name: true } }, season: { select: { number: true } } } },
+        division: { select: { id: true, seasonId: true, groupNumber: true, tier: { select: { name: true } }, season: { select: { number: true } } } },
       },
       orderBy: [{ division: { season: { number: "desc" } } }, { divisionId: "asc" }],
     });
-    const lastDivByPlayer = new Map<string, { divisionId: string; tierName: string; groupNumber: number }>();
+    const lastDivByPlayer = new Map<string, { seasonId: string; divisionId: string; tierName: string; groupNumber: number }>();
     for (const m of priorMemberships) {
       if (lastDivByPlayer.has(m.playerId)) continue; // first seen = most recent (ordered desc)
-      lastDivByPlayer.set(m.playerId, { divisionId: m.division.id, tierName: m.division.tier.name, groupNumber: m.division.groupNumber });
+      lastDivByPlayer.set(m.playerId, { seasonId: m.division.seasonId, divisionId: m.division.id, tierName: m.division.tier.name, groupNumber: m.division.groupNumber });
     }
-    // Compute each relevant old division's standings once.
-    const oldDivIds = [...new Set([...lastDivByPlayer.values()].map((d) => d.divisionId))];
-    const oldDivs = oldDivIds.length
-      ? await prisma.division.findMany({
-          where: { id: { in: oldDivIds } },
-          select: {
-            id: true,
-            promoteCount: true,
-            relegateCount: true,
-            members: { where: { status: "ACTIVE" }, select: { player: { select: { id: true, displayName: true } } } },
-            matches: {
-              where: { status: "CONFIRMED", format: { in: ["LEAGUE_BO2", "SHOOTOUT_BO1"] } },
-              select: { playerAId: true, playerBId: true, gamesWonA: true, gamesWonB: true, winnerId: true, format: true },
-            },
-          },
-        })
-      : [];
-    const oldStanding = new Map<string, Map<string, { rank: number; record: string; points: number }>>();
-    const oldDivSize = new Map<string, number>();
-    const oldMoves = new Map(oldDivs.map((d) => [d.id, { promoteCount: d.promoteCount, relegateCount: d.relegateCount }]));
-    for (const d of oldDivs) {
-      oldDivSize.set(d.id, d.members.length);
-      const divPlayers = d.members.map((m) => m.player) as unknown as Player[];
-      const bo2 = d.matches.filter((m) => m.format === "LEAGUE_BO2");
-      const shoot = d.matches
-        .filter((m) => m.format === "SHOOTOUT_BO1" && m.winnerId)
-        .map((m) => ({ playerAId: m.playerAId, playerBId: m.playerBId, winnerId: m.winnerId! }));
-      const rows2 = computeStandings(divPlayers, bo2, shoot);
-      const map = new Map<string, { rank: number; record: string; points: number }>();
-      for (const r of rows2) if (r.played > 0) map.set(r.player.id, { rank: r.rank ?? 0, record: `${r.wins}-${r.draws}-${r.losses}`, points: r.points });
-      oldStanding.set(d.id, map);
-    }
+    const oldFinishes = await loadSeasonFinishes([...new Set([...lastDivByPlayer.values()].map((d) => d.seasonId))]);
     for (const [pid, last] of lastDivByPlayer) {
-      const owenIndex = slotForDivision(owenDivs, last.tierName, last.groupNumber);
-      const divSize = oldDivSize.get(last.divisionId) ?? 1;
-      const standing = oldStanding.get(last.divisionId)?.get(pid) ?? null;
-      gapReturner.set(pid, { owenIndex, standingRank: standing?.rank ?? Math.max(2, Math.ceil(divSize / 2)), divSize, ...(oldMoves.get(last.divisionId) ?? NO_MOVES), standing });
+      const found = oldFinishes.get(last.seasonId)?.get(pid);
+      gapReturner.set(pid, {
+        owenIndex: slotForDivision(owenDivs, last.tierName, last.groupNumber),
+        // No active finish there (they dropped out): they hold that division.
+        finish: found?.divisionId === last.divisionId ? found : HOLD,
+      });
     }
   }
 
@@ -258,19 +251,18 @@ export async function loadContinuityPlacement(
     const activeIndex = p ? divIndexByPlayer.get(p.id) : undefined;
     const gap = p && activeIndex == null ? gapReturner.get(p.id) : undefined;
     if (p && activeIndex != null) {
-      const standing = standingByPlayer.get(p.id) ?? null;
-      const divSize = divSizeByIndex[activeIndex] ?? 1;
+      const finish = finishByPlayer.get(p.id) ?? HOLD;
       returners.push({
         discordId: s.discordId,
         displayName: s.displayName,
         mmr: mmrOf(s.discordId),
         // Their current division mapped onto Owen's ladder.
         divIndex: owenIndexForActive[activeIndex] ?? owenDivs.length - 1,
-        // No standing (no games) → middle rank so they don't promote/relegate.
-        standingRank: standing?.rank ?? Math.max(2, Math.ceil(divSize / 2)),
-        divSize,
-        ...(movesByIndex[activeIndex] ?? NO_MOVES),
-        standing,
+        standingRank: finish.standingRank,
+        divSize: finish.divSize,
+        promoteCount: finish.promoteCount,
+        relegateCount: finish.relegateCount,
+        standing: finish.standing,
         bmp: bmpByDiscord.get(s.discordId) ?? null,
       });
     } else if (gap) {
@@ -281,11 +273,11 @@ export async function loadContinuityPlacement(
         displayName: s.displayName,
         mmr: mmrOf(s.discordId),
         divIndex: gap.owenIndex,
-        standingRank: gap.standingRank,
-        divSize: gap.divSize,
-        promoteCount: gap.promoteCount,
-        relegateCount: gap.relegateCount,
-        standing: gap.standing,
+        standingRank: gap.finish.standingRank,
+        divSize: gap.finish.divSize,
+        promoteCount: gap.finish.promoteCount,
+        relegateCount: gap.finish.relegateCount,
+        standing: gap.finish.standing,
         bmp: bmpByDiscord.get(s.discordId) ?? null,
       });
     } else {

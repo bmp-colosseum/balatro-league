@@ -195,12 +195,13 @@ export async function buildSeasonFromRound(input: BuildSeasonInput): Promise<Bui
     targetSeasonId = season.id;
   }
 
+  // Before BUILT is written: a built round always has its up/down counts set.
+  await applyMovementCountsBySize(targetSeasonId);
+
   await prisma.signupRound.update({
     where: { id: roundId },
     data: { status: "BUILT", resultingSeasonId: targetSeasonId },
   });
-
-  await applyMovementCountsBySize(targetSeasonId);
 
   // Snapshot the final shape for the audit log so we can see what was
   // built without diffing against the now-mutable season state.

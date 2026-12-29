@@ -39,11 +39,9 @@ export default async function EndSeasonPreviewPage({
           </Link>
         </div>
         <p className="muted">
-          Preview of new rankings (1 = best). Each division's top finisher promotes to the
-          previous division (↑ green on /standings); bottom finisher relegates to the next
-          division (↓ red). Middle finishers keep their position. So top of Rare 1 moves
-          into Legendary's bottom slot, bottom of Legendary drops to top of Rare 1, bottom
-          of Rare 1 swaps with top of Rare 2, and so on. Dropped players keep their current
+          Preview of new rankings (1 = best). The top finishers of each division move up one
+          and the bottom finishers move down one, using that division's own up/down numbers
+          (green and red on /standings). Everyone else keeps their position. Dropped players keep their current
           ranking.
         </p>
 

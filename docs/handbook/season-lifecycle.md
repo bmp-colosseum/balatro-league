@@ -137,6 +137,11 @@ history uses `/admin/signups/{id}/build` instead.
   those stored counts. The next build uses the counts of the division a player
   finished in; someone back from a gap uses the last division they played in.
   The top division never promotes and the bottom one never relegates.
+- Who moves comes from the official standings order (scoring mode, tiebreak and
+  shootouts included), so the build moves the players season end named. Two
+  players tied on a line do not both cross it; the higher row wins, as on the
+  standings. One exception: a player with no games keeps their division, even
+  if their row sits in the up or down zone (`web/lib/season-finish-core.ts`).
 - Legendary's soft size (6) is `topFixedSize` in the `placement_rules` config
   JSON, edited under "League-wide defaults" on the preview page.
 - The organiser can change the counts per division on `/admin/divisions`
