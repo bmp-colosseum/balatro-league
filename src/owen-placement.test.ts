@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { buildOwenPlacement, divisionMovement, type ReturnerInput, type RookieInput } from "./owen-placement.js";
+import fc from "fast-check";
+import { buildOwenPlacement, type ReturnerInput, type RookieInput } from "./owen-placement.js";
 
-// Deep ladder so we can exercise the top (custom) boundaries AND the count-based
-// ones below Rare 3.
+// Deep ladder so moves can be exercised at the top, middle and bottom.
 const DIVS = [
   { tierName: "Legendary", tierPosition: 1, name: "Legendary" }, // 0
   { tierName: "Rare", tierPosition: 2, name: "Rare 1" }, // 1
@@ -16,9 +16,12 @@ const DIVS = [
 // divSize = the size of the player's REAL division last season. Movement is keyed
 // to finish POSITION within that size, so tests must pass the actual division
 // size (not a fixed 10) for relegation/promotion to mean "finished bottom/top".
-function returner(id: string, divIndex: number, standingRank: number, divSize: number, mmr = 1000): ReturnerInput {
-  return { discordId: id, displayName: id, mmr, divIndex, standingRank, divSize, standing: { rank: standingRank, record: "0-0-0", points: 0 } };
+// up / down = that division's own stored promoteCount / relegateCount.
+function returner(id: string, divIndex: number, standingRank: number, divSize: number, mmr = 1000, up = 1, down = 1): ReturnerInput {
+  return { discordId: id, displayName: id, mmr, divIndex, standingRank, divSize, promoteCount: up, relegateCount: down, standing: { rank: standingRank, record: "0-0-0", points: 0 } };
 }
+const division = (prefix: string, divIndex: number, size: number, up: number, down: number) =>
+  Array.from({ length: size }, (_, i) => returner(`${prefix}-${i + 1}`, divIndex, i + 1, size, 1000, up, down));
 const idsIn = (out: ReturnType<typeof buildOwenPlacement>, i: number) => out[i]!.members.map((m) => m.discordId);
 const divisionOf = (out: ReturnType<typeof buildOwenPlacement>, id: string) =>
   out.findIndex((d) => d.members.some((m) => m.discordId === id));
@@ -54,7 +57,7 @@ describe("promotion/relegation is keyed to actual finish position", () => {
     expect(idsIn(out, 1)).toEqual(["leg6"]);
   });
 
-  it("Rare 1 ↔ Rare 2 swaps 1/1 when both are small (< 8 finishers)", () => {
+  it("Rare 1 ↔ Rare 2 swaps 1/1 when both are set to 1", () => {
     const rare1 = [1, 2, 3, 4, 5, 6].map((r) => returner(`r1-${r}`, 1, r, 6, 1800));
     const rare2 = [1, 2, 3, 4, 5, 6].map((r) => returner(`r2-${r}`, 2, r, 6, 1600));
     const out = buildOwenPlacement(DIVS, [...rare1, ...rare2], [], 100);
@@ -64,33 +67,41 @@ describe("promotion/relegation is keyed to actual finish position", () => {
   });
 });
 
-describe("count-based boundaries (size decides how many positions move)", () => {
-  it("swaps 2 when BOTH divisions have ≥ 8 finishers", () => {
-    const rare4 = Array.from({ length: 8 }, (_, i) => returner(`r4-${i + 1}`, 4, i + 1, 8, 900));
-    const unc1 = Array.from({ length: 8 }, (_, i) => returner(`u1-${i + 1}`, 5, i + 1, 8, 700));
-    const out = buildOwenPlacement(DIVS, [...rare4, ...unc1], [], 100);
-    // Unc 1's top two (finished 1st/2nd) promote; Rare 4's bottom two (7th/8th) relegate.
-    expect(idsIn(out, 4)).toEqual(expect.arrayContaining(["u1-1", "u1-2"]));
-    expect(idsIn(out, 5)).toEqual(expect.arrayContaining(["r4-7", "r4-8"]));
+describe("each division's own counts decide how many move", () => {
+  it("two big divisions set to 1/1 still move only 1 (size never decides here)", () => {
+    const out = buildOwenPlacement(DIVS, [...division("r4", 4, 9, 1, 1), ...division("u1", 5, 9, 1, 1)], [], 100);
+    expect(idsIn(out, 4).filter((id) => id.startsWith("u1"))).toEqual(["u1-1"]);
+    expect(idsIn(out, 5).filter((id) => id.startsWith("r4"))).toEqual(["r4-9"]);
   });
 
-  it("swaps only 1 when a division has < 8 finishers", () => {
-    const rare4 = Array.from({ length: 8 }, (_, i) => returner(`r4-${i + 1}`, 4, i + 1, 8, 900));
-    const unc1 = Array.from({ length: 7 }, (_, i) => returner(`u1-${i + 1}`, 5, i + 1, 7, 700));
-    const out = buildOwenPlacement(DIVS, [...rare4, ...unc1], [], 100);
-    expect(idsIn(out, 4)).toContain("u1-1");
-    expect(idsIn(out, 4)).not.toContain("u1-2"); // only one promoted
-    expect(idsIn(out, 5)).toContain("r4-8"); // only the last relegated
-    expect(idsIn(out, 5)).not.toContain("r4-7");
+  it("neighbours can differ: Rare 4 at 2/2 above Uncommon 1 at 1/1", () => {
+    const out = buildOwenPlacement(DIVS, [...division("r4", 4, 9, 2, 2), ...division("u1", 5, 6, 1, 1)], [], 100);
+    expect(idsIn(out, 3)).toEqual(["r4-1", "r4-2"]);
+    expect(idsIn(out, 5).filter((id) => id.startsWith("r4"))).toEqual(["r4-8", "r4-9"]);
+    expect(idsIn(out, 4).filter((id) => id.startsWith("u1"))).toEqual(["u1-1"]);
+    expect(idsIn(out, 6)).toEqual(["u1-6"]);
   });
 
-  it("honors a configured threshold + big swap (≥6 → swap 3)", () => {
-    const rare4 = Array.from({ length: 6 }, (_, i) => returner(`r4-${i + 1}`, 4, i + 1, 6, 900));
-    const unc1 = Array.from({ length: 6 }, (_, i) => returner(`u1-${i + 1}`, 5, i + 1, 6, 700));
-    const out = buildOwenPlacement(DIVS, [...rare4, ...unc1], [], 100, { swapThreshold: 6, bigSwap: 3 });
-    // Both 6 ≥ threshold 6 → 3 move: Unc 1's top 3 (1st–3rd) promote, Rare 4's bottom 3 (4th–6th) relegate.
-    expect(idsIn(out, 4)).toEqual(expect.arrayContaining(["u1-1", "u1-2", "u1-3"]));
-    expect(idsIn(out, 5)).toEqual(expect.arrayContaining(["r4-4", "r4-5", "r4-6"]));
+  it("the top never promotes and the bottom never relegates, whatever is stored", () => {
+    const out = buildOwenPlacement(DIVS, [...division("leg", 0, 5, 2, 0), ...division("u2", 6, 5, 0, 2)], [], 100);
+    expect(idsIn(out, 0)).toHaveLength(5);
+    expect(idsIn(out, 6)).toHaveLength(5);
+  });
+
+  it("for any sizes and counts, exactly the stored number moves and nobody is lost", () => {
+    const div = fc.record({ size: fc.integer({ min: 4, max: 14 }), up: fc.integer({ min: 0, max: 2 }), down: fc.integer({ min: 0, max: 2 }) });
+    fc.assert(
+      fc.property(fc.array(div, { minLength: DIVS.length, maxLength: DIVS.length }), (rows) => {
+        const all = rows.flatMap((r, i) => division("d" + i, i, r.size, r.up, r.down));
+        const out = buildOwenPlacement(DIVS, all, [], 100);
+        expect(out.flatMap((d) => d.members)).toHaveLength(all.length);
+        rows.forEach((r, i) => {
+          const movedTo = (j: number) => all.filter((p) => p.divIndex === i && divisionOf(out, p.discordId) === j).length;
+          expect(movedTo(i - 1)).toBe(i > 0 ? r.up : 0);
+          expect(movedTo(i + 1)).toBe(i < DIVS.length - 1 ? r.down : 0);
+        });
+      }),
+    );
   });
 });
 
@@ -120,34 +131,5 @@ describe("buildOwenPlacement — top division is never auto-trimmed to a cap", (
     expect(idsIn(out, 1)).toEqual(["leg7"]); // only the bottom finisher
     // Confirm it's relegation, not a cap-trim: a non-bottom finisher never moves.
     expect(idsIn(out, 0)).toContain("leg6");
-  });
-});
-
-describe("divisionMovement — per-division promote/relegate ceiling (display)", () => {
-  // The simplified launch rule: tighten off, flat 2-up/2-down, Legendary 1/1.
-  const RULES = { tightenTopTiers: false, swapThreshold: 8, baseSwap: 2, bigSwap: 2 };
-  const sizes = DIVS.map(() => 10); // sizes irrelevant when baseSwap === bigSwap
-
-  it("Legendary ↓1, Rare 1 ↑1/↓2, everywhere else ↑2/↓2, bottom ↓0", () => {
-    const m = divisionMovement(DIVS, sizes, RULES);
-    expect(m[0]).toEqual({ promote: 0, relegate: 1 }); // Legendary (top)
-    expect(m[1]).toEqual({ promote: 1, relegate: 2 }); // Rare 1
-    expect(m[2]).toEqual({ promote: 2, relegate: 2 }); // Rare 2
-    expect(m[3]).toEqual({ promote: 2, relegate: 2 }); // Rare 3
-    expect(m[5]).toEqual({ promote: 2, relegate: 2 }); // Uncommon 1
-    expect(m[6]).toEqual({ promote: 2, relegate: 0 }); // Uncommon 2 (bottom)
-  });
-
-  it("the build relegates the bottom-K FINISHERS (matches the display ceiling)", () => {
-    // Rare 1 and Rare 2 each finished with 8. Bottom 2 of Rare 1 (7th/8th) drop;
-    // top 2 of Rare 2 (1st/2nd) promote — exactly the ↓2/↑2 ceiling.
-    const rare1 = [1, 2, 3, 4, 5, 6, 7, 8].map((r) => returner(`r1-${r}`, 1, r, 8, 1800));
-    const rare2 = [1, 2, 3, 4, 5, 6, 7, 8].map((r) => returner(`r2-${r}`, 2, r, 8, 1600));
-    const out = buildOwenPlacement(DIVS, [...rare1, ...rare2], [], 100, RULES);
-    const movedDownFromRare1 = rare1.filter((r) => divisionOf(out, r.discordId) === 2).length;
-    const movedUpFromRare2 = rare2.filter((r) => divisionOf(out, r.discordId) === 1).length;
-    expect(movedDownFromRare1).toBe(2);
-    expect(movedUpFromRare2).toBe(2);
-    expect(idsIn(out, 2)).toEqual(expect.arrayContaining(["r1-7", "r1-8"]));
   });
 });

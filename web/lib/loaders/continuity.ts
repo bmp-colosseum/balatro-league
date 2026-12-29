@@ -46,6 +46,8 @@ export interface ContinuityResult {
 const BASE_SEASON_WHERE = { OR: [{ isActive: true }, { endedAt: { not: null } }] } satisfies Prisma.SeasonWhereInput;
 const BASE_SEASON_ORDER = [{ isActive: "desc" }, { number: "desc" }] satisfies Prisma.SeasonOrderByWithRelationInput[];
 
+const NO_MOVES = { promoteCount: 0, relegateCount: 0 };
+
 // Divisions per tier in the base season, top tier first (empty when there is none).
 export async function loadPriorShape(): Promise<{ name: string; divisionCount: number }[]> {
   const season = await prisma.season.findFirst({
@@ -102,6 +104,8 @@ export async function loadContinuityPlacement(
   const divIndexByPlayer = new Map<string, number>();
   activeSeason.divisions.forEach((d, i) => d.members.forEach((m) => divIndexByPlayer.set(m.playerId, i)));
   const divSizeByIndex = activeSeason.divisions.map((d) => d.members.length);
+  // How many move is each division's own stored count, the same as season end.
+  const movesByIndex = activeSeason.divisions.map((d) => ({ promoteCount: d.promoteCount, relegateCount: d.relegateCount }));
 
   // Build the NEXT season on Owen's fixed ladder (Legendary + Rare/Unc/Common,
   // sized to the signup count) — not the current season's shape. Map each active
@@ -190,7 +194,7 @@ export async function loadContinuityPlacement(
         .filter((id): id is string => !!id && !activePlayerIds.has(id)),
     ),
   ];
-  const gapReturner = new Map<string, { owenIndex: number; standingRank: number; divSize: number; standing: { rank: number; record: string; points: number } | null }>();
+  const gapReturner = new Map<string, { owenIndex: number; standingRank: number; divSize: number; promoteCount: number; relegateCount: number; standing: { rank: number; record: string; points: number } | null }>();
   if (gapIds.length) {
     // Their memberships across ENDED seasons, newest season first.
     const priorMemberships = await prisma.divisionMember.findMany({
@@ -213,6 +217,8 @@ export async function loadContinuityPlacement(
           where: { id: { in: oldDivIds } },
           select: {
             id: true,
+            promoteCount: true,
+            relegateCount: true,
             members: { where: { status: "ACTIVE" }, select: { player: { select: { id: true, displayName: true } } } },
             matches: {
               where: { status: "CONFIRMED", format: { in: ["LEAGUE_BO2", "SHOOTOUT_BO1"] } },
@@ -223,6 +229,7 @@ export async function loadContinuityPlacement(
       : [];
     const oldStanding = new Map<string, Map<string, { rank: number; record: string; points: number }>>();
     const oldDivSize = new Map<string, number>();
+    const oldMoves = new Map(oldDivs.map((d) => [d.id, { promoteCount: d.promoteCount, relegateCount: d.relegateCount }]));
     for (const d of oldDivs) {
       oldDivSize.set(d.id, d.members.length);
       const divPlayers = d.members.map((m) => m.player) as unknown as Player[];
@@ -239,7 +246,7 @@ export async function loadContinuityPlacement(
       const owenIndex = slotForDivision(owenDivs, last.tierName, last.groupNumber);
       const divSize = oldDivSize.get(last.divisionId) ?? 1;
       const standing = oldStanding.get(last.divisionId)?.get(pid) ?? null;
-      gapReturner.set(pid, { owenIndex, standingRank: standing?.rank ?? Math.max(2, Math.ceil(divSize / 2)), divSize, standing });
+      gapReturner.set(pid, { owenIndex, standingRank: standing?.rank ?? Math.max(2, Math.ceil(divSize / 2)), divSize, ...(oldMoves.get(last.divisionId) ?? NO_MOVES), standing });
     }
   }
 
@@ -262,6 +269,7 @@ export async function loadContinuityPlacement(
         // No standing (no games) → middle rank so they don't promote/relegate.
         standingRank: standing?.rank ?? Math.max(2, Math.ceil(divSize / 2)),
         divSize,
+        ...(movesByIndex[activeIndex] ?? NO_MOVES),
         standing,
         bmp: bmpByDiscord.get(s.discordId) ?? null,
       });
@@ -275,6 +283,8 @@ export async function loadContinuityPlacement(
         divIndex: gap.owenIndex,
         standingRank: gap.standingRank,
         divSize: gap.divSize,
+        promoteCount: gap.promoteCount,
+        relegateCount: gap.relegateCount,
         standing: gap.standing,
         bmp: bmpByDiscord.get(s.discordId) ?? null,
       });
@@ -288,19 +298,13 @@ export async function loadContinuityPlacement(
     }
   }
 
-  // Configurable rules (top fixed size, tighten-top-tiers); rest split evenly.
+  // Configurable top fixed size; the rest split evenly.
   const rules = await getPlacementRules();
   const topTarget = rules.topFixedSize > 0 ? rules.topFixedSize : undefined;
   const reserved = topTarget ?? 0;
   const restDivs = Math.max(1, owenDivs.length - 1);
   const targetSize = Math.max(1, Math.ceil(Math.max(0, round.signups.length - reserved) / restDivs));
-  const placed = buildOwenPlacement(owenDivs, returners, rookies, targetSize, {
-    topTarget,
-    tightenTopTiers: rules.tightenTopTiers,
-    swapThreshold: rules.swapThreshold,
-    baseSwap: rules.baseSwap,
-    bigSwap: rules.bigSwap,
-  });
+  const placed = buildOwenPlacement(owenDivs, returners, rookies, targetSize, { topTarget });
 
   return {
     divisions: placed,

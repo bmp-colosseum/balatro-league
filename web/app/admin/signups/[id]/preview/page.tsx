@@ -339,9 +339,9 @@ export default async function PlacementPreviewPage({
         {mode === "current" && (
           <details className="card" style={{ padding: 12 }}>
             <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 13 }}>
-              ⚙ Promotion &amp; relegation rules
+              ⚙ League-wide defaults
               <span className="muted" style={{ fontWeight: 400, marginLeft: 8, fontSize: 12 }}>
-                top {rules.topFixedSize || "—"} · {rules.defaultOpponentsPerPlayer} opponents/player default · swap {rules.baseSwap}/{rules.bigSwap}@≥{rules.swapThreshold}
+                top {rules.topFixedSize || "—"} · {rules.defaultOpponentsPerPlayer} opponents/player default
               </span>
             </summary>
             <form action={savePlacementRules} style={{ display: "flex", gap: 16, alignItems: "flex-end", flexWrap: "wrap", marginTop: 10 }}>
@@ -354,25 +354,11 @@ export default async function PlacementPreviewPage({
                 Default opponents per player
                 <Input type="number" name="defaultOpponentsPerPlayer" defaultValue={rules.defaultOpponentsPerPlayer} min={1} max={30} style={{ width: 80 }} />
               </label>
-              <label style={{ fontSize: 12, display: "grid", gap: 2 }} className="muted">
-                Swap when both divisions ≥
-                <Input type="number" name="swapThreshold" defaultValue={rules.swapThreshold} min={1} max={50} style={{ width: 80 }} />
-              </label>
-              <label style={{ fontSize: 12, display: "grid", gap: 2 }} className="muted">
-                Normal swap
-                <Input type="number" name="baseSwap" defaultValue={rules.baseSwap} min={0} max={20} style={{ width: 70 }} />
-              </label>
-              <label style={{ fontSize: 12, display: "grid", gap: 2 }} className="muted">
-                Big swap (≥ threshold)
-                <Input type="number" name="bigSwap" defaultValue={rules.bigSwap} min={0} max={20} style={{ width: 70 }} />
-              </label>
-              <Button type="submit" variant="secondary" size="sm">Save rules</Button>
+              <Button type="submit" variant="secondary" size="sm">Save</Button>
             </form>
             <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>
-              Saved league-wide. The projection above + the next build + the schedule lock at activation all use these.
-              <strong> Legendary is always 1 down / 1 up.</strong> Every other boundary is matched: it swaps
-              <strong> {rules.bigSwap}</strong> up/down when both divisions have ≥{rules.swapThreshold} players, else
-              <strong> {rules.baseSwap}</strong> — so what relegates down always equals what promotes up.
+              Saved league-wide. How many players move up or down is set on each division, on{" "}
+              <Link href="/admin/divisions">Divisions</Link>. This preview uses last season&apos;s numbers.
             </p>
           </details>
         )}

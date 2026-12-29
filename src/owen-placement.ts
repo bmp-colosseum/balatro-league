@@ -2,8 +2,9 @@
 //
 // Rules (from his proposal):
 //   1. Returners hold their current division, EXCEPT promotion/relegation: the
-//      top K of a division move up one, the bottom K move down one. K = 2 when
-//      the division has ≥ 8 players, else 1.
+//      top K of a division move up one, the bottom K move down one. K is the
+//      division's OWN stored promoteCount / relegateCount: the same numbers the
+//      standings show and season end uses. This file never decides a count.
 //   2. Rookies (no league history) drop into the division whose AVERAGE MMR is
 //      the greatest value ≤ their MMR (greatest-lower-bound); if none qualify,
 //      the lowest division.
@@ -44,6 +45,8 @@ export interface ReturnerInput {
   divIndex: number; // index in `divisions`, 0 = top (Legendary)
   standingRank: number; // 1 = top of their current division
   divSize: number; // how many are in their current division
+  promoteCount: number; // how many of that division's top finishers move up
+  relegateCount: number; // how many of its bottom finishers move down
   standing: { rank: number; record: string; points: number } | null;
   bmp?: number | null;
 }
@@ -67,72 +70,9 @@ function popRookie(members: PlacementMember[], preferHigh: boolean): PlacementMe
   return best;
 }
 
-// Configurable placement rules (all optional; defaults reproduce Owen's rule).
 export interface PlacementOpts {
-  // Top division (Legendary) fixed size — overflow keeps division 0 at this cap.
+  // Top division (Legendary) soft size: overflow never packs division 0 past it.
   topTarget?: number;
-  // Rare 1↔2 and Rare 2↔3 use asymmetric 1-up / 2-down (else count-based).
-  tightenTopTiers?: boolean;
-  // Count-based boundaries swap `bigSwap` when BOTH divisions have ≥ swapThreshold
-  // finishers, else `baseSwap`.
-  swapThreshold?: number;
-  baseSwap?: number;
-  bigSwap?: number;
-}
-
-interface TierGroup { tier: string; group: number }
-// tier + group (1-based) per division index, e.g. {Legendary,1}, {Rare,1}, …
-function computeGroups(divisions: { tierName: string }[]): TierGroup[] {
-  const groupOf: TierGroup[] = [];
-  const seen: Record<string, number> = {};
-  for (const d of divisions) {
-    seen[d.tierName] = (seen[d.tierName] ?? 0) + 1;
-    groupOf.push({ tier: d.tierName, group: seen[d.tierName]! });
-  }
-  return groupOf;
-}
-// Pairwise boundary (up = promoted lower→upper, down = relegated upper→lower) for
-// the boundary between upper index i and lower index i+1. `counts` = finishers (or
-// current members, for display) per division — only consulted for count-based tiers.
-function boundaryAt(
-  i: number,
-  groupOf: TierGroup[],
-  counts: number[],
-  opts: { tightenTopTiers: boolean; swapThreshold: number; baseSwap: number; bigSwap: number },
-): { up: number; down: number } {
-  const upper = groupOf[i]!;
-  // Legendary is the fixed elite: always exactly 1 down / 1 up (= the 1 up from
-  // Rare 1). Every OTHER boundary is matched + size-based: the same K up and down,
-  // and K = bigSwap only when BOTH adjacent divisions are big enough (≥ threshold)
-  // to support it — so what relegates down always equals what promotes up. (No
-  // asymmetric "tighten top tiers" rule any more; it broke the above/below match
-  // and dropped 2 from Rare 1 instead of 1.)
-  if (upper.tier === "Legendary") return { up: 1, down: 1 };
-  const k = (counts[i] ?? 0) >= opts.swapThreshold && (counts[i + 1] ?? 0) >= opts.swapThreshold ? opts.bigSwap : opts.baseSwap;
-  return { up: k, down: k };
-}
-
-// Per-division promote/relegate counts under the SAME rule the build uses — the
-// single source of truth for "how many move", so the standings display can never
-// drift from the actual placement. `sizes` = members (or finishers) per division
-// in ladder order. Top division never promotes; bottom never relegates.
-export function divisionMovement(
-  divisions: { tierName: string }[],
-  sizes: number[],
-  opts: PlacementOpts = {},
-): { promote: number; relegate: number }[] {
-  const { tightenTopTiers = true, swapThreshold = 8, baseSwap = 1, bigSwap = 2 } = opts;
-  const groupOf = computeGroups(divisions);
-  const o = { tightenTopTiers, swapThreshold, baseSwap, bigSwap };
-  const n = divisions.length;
-  // The MAX that can move at each boundary under the rule. The actual build only
-  // moves players who finished in those top/bottom positions, so fewer may move
-  // (e.g. nobody relegates if the real bottom finishers didn't return) — this is
-  // the ceiling shown as a summary, not a guarantee everyone moves.
-  return divisions.map((_, i) => ({
-    promote: i >= 1 ? boundaryAt(i - 1, groupOf, sizes, o).up : 0,
-    relegate: i <= n - 2 ? boundaryAt(i, groupOf, sizes, o).down : 0,
-  }));
 }
 
 export function buildOwenPlacement(
@@ -142,47 +82,28 @@ export function buildOwenPlacement(
   targetSize: number,
   opts: PlacementOpts = {},
 ): PlacementDivision[] {
-  const { topTarget, tightenTopTiers = true, swapThreshold = 8, baseSwap = 1, bigSwap = 2 } = opts;
+  const { topTarget } = opts;
   const n = divisions.length;
   const divs: PlacementDivision[] = divisions.map((d) => ({ tierName: d.tierName, tierPosition: d.tierPosition, name: d.name, members: [] }));
 
   // 1. Returners start in their finish division, then promotion/relegation keyed
   //    to ACTUAL finish position (Owen's rule):
-  //    - You PROMOTE only if you finished in the top `up` of your real division.
-  //    - You RELEGATE only if you finished in the bottom `down` of your real
-  //      division. `up`/`down` per boundary: Legendary = 1 up / 1 down; every
-  //      other boundary = K (= 2 when BOTH divisions have ≥ 8 finishers, else 1).
+  //    - You PROMOTE only if you finished in the top promoteCount of your real
+  //      division, and RELEGATE only if you finished in its bottom relegateCount.
+  //    - Nobody promotes out of the top slot or relegates out of the bottom one.
   //    Crucially "top/bottom" is measured against the FULL division you played in
   //    (standingRank out of divSize), NOT against the subset that signed up again.
   //    So if the people who finished below you didn't return, you are NOT the new
   //    bottom — you HOLD. Only a genuine bottom-K finisher ever drops; gaps left
   //    by no-shows are filled by hand, never by auto-relegating someone who
   //    didn't earn it.
-  const finishers: ReturnerInput[][] = Array.from({ length: n }, () => []);
-  for (const r of returners) {
-    const di = Math.max(0, Math.min(n - 1, r.divIndex));
-    finishers[di]!.push(r);
-  }
-  for (const arr of finishers) arr.sort((a, b) => a.standingRank - b.standingRank); // best (rank 1) first
-  const counts = finishers.map((a) => a.length);
-
-  // Same pairwise boundary rule the display reads via divisionMovement().
-  const groupOf = computeGroups(divisions);
-  const boundaryK = (i: number) => boundaryAt(i, groupOf, counts, { tightenTopTiers, swapThreshold, baseSwap, bigSwap });
-
   const targetOf = new Map<string, number>();
-  for (let i = 0; i < n; i++) {
-    const up = i >= 1 ? boundaryK(i - 1).up : 0; // # of top finish positions that promote
-    const down = i <= n - 2 ? boundaryK(i).down : 0; // # of bottom finish positions that relegate
-    for (const r of finishers[i]!) {
-      let target = i; // hold finish division
-      if (up > 0 && r.standingRank <= up) {
-        target = i - 1; // finished in the top `up` of their real division → promote
-      } else if (down > 0 && r.divSize > 1 && r.standingRank > r.divSize - down) {
-        target = i + 1; // finished in the bottom `down` of their real division → relegate
-      }
-      targetOf.set(r.discordId, target);
-    }
+  for (const r of returners) {
+    const i = Math.max(0, Math.min(n - 1, r.divIndex));
+    let target = i; // hold finish division
+    if (i > 0 && r.standingRank <= r.promoteCount) target = i - 1;
+    else if (i < n - 1 && r.divSize > 1 && r.standingRank > r.divSize - r.relegateCount) target = i + 1;
+    targetOf.set(r.discordId, target);
   }
 
   for (const r of returners) {
@@ -251,9 +172,9 @@ export function buildOwenPlacement(
   }
 
   // NO hard-cap on Legendary. `topTarget` still SOFTLY bounds it (step 3 won't
-  // pack rookies above it, step 1 promotes only 1 up from Rare 1), but nobody is
+  // pack rookies above it, step 1 promotes only Rare 1's own promoteCount), but nobody is
   // ever DROPPED out of Legendary to hit a size — players only leave via the
-  // normal 1-down relegation. So if Legendary finishes over-size it's left
+  // normal relegation. So if Legendary finishes over-size it's left
   // over-size; trimming it is a manual call in the editor, never automatic.
 
   return divs;

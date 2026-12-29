@@ -21,7 +21,6 @@ import { loadDivisionStandings, loadManyDivisionStandings, loadManyDivisionScori
 import { normalizeTiebreak, type ScoringBadge, type SeasonTiebreak } from "@/lib/standings-mode";
 import { formatSeasonLabel } from "@/lib/format-season";
 import { getPlacementRules } from "@/lib/placement-rules";
-import { divisionMovement } from "@/lib/owen-placement";
 import { scheduleDegree } from "@/lib/schedule";
 import { computeUnplayedPairs, pairKey } from "@/lib/unplayed-pairs";
 

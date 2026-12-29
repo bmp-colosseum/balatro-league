@@ -7,8 +7,6 @@ import "server-only";
 
 import { prisma } from "@/lib/prisma";
 import { formatSeasonLabel } from "@/lib/format-season";
-import { getPlacementRules } from "@/lib/placement-rules";
-import { divisionMovement } from "@/lib/owen-placement";
 import { isScheduleLocked } from "@/lib/schedule-locked";
 import { computePlayoffPicture, type PlayoffPicture } from "@/lib/playoff-picture";
 
@@ -49,16 +47,6 @@ export async function loadWhatsAtStake(): Promise<WhatsAtStakeResult | "NO_SEASO
   });
   if (!season) return "NO_SEASON";
 
-  const rules = await getPlacementRules();
-  const ladder = season.divisions.map((d) => ({ tierName: d.tier.name }));
-  const sizes = season.divisions.map((d) => d.members.length);
-  const movement = divisionMovement(ladder, sizes, {
-    tightenTopTiers: rules.tightenTopTiers,
-    swapThreshold: rules.swapThreshold,
-    baseSwap: rules.baseSwap,
-    bigSwap: rules.bigSwap,
-  });
-
   const divisions: DivisionStake[] = season.divisions.map((d, i) => {
     const players = d.members.map((m) => ({ id: m.player.id, displayName: m.player.displayName }));
     const memberIds = new Set(players.map((p) => p.id));
@@ -88,13 +76,13 @@ export async function loadWhatsAtStake(): Promise<WhatsAtStakeResult | "NO_SEASO
       }
     }
 
-    const mv = movement[i] ?? { promote: 0, relegate: 0 };
     const picture = computePlayoffPicture({
       players,
       played,
       remaining,
-      promote: mv.promote,
-      relegate: mv.relegate,
+      // The division's own counts, clamped exactly as standings does.
+      promote: i > 0 ? Math.min(Math.max(0, d.promoteCount), players.length) : 0,
+      relegate: i < season.divisions.length - 1 ? Math.min(Math.max(0, d.relegateCount), players.length) : 0,
     });
     return { divisionId: d.id, divisionName: d.name, tierName: d.tier.name, tierPosition: d.tier.position, locked, picture };
   });

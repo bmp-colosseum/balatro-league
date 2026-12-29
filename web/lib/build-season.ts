@@ -13,6 +13,7 @@ import { placePlayerInDivision } from "@/lib/division-membership";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { formatSeasonLabel, formatDivisionName, nextSeasonNumber } from "@/lib/format-season";
 import { isActiveBan } from "@/lib/bans";
+import { applyMovementCountsBySize } from "@/lib/movement-counts";
 import { parseTierConfig, planByRating, type TierConfig } from "@/lib/season-plan";
 
 // Re-exported so existing importers of these from build-season keep working.
@@ -198,6 +199,8 @@ export async function buildSeasonFromRound(input: BuildSeasonInput): Promise<Bui
     where: { id: roundId },
     data: { status: "BUILT", resultingSeasonId: targetSeasonId },
   });
+
+  await applyMovementCountsBySize(targetSeasonId);
 
   // Snapshot the final shape for the audit log so we can see what was
   // built without diffing against the now-mutable season state.

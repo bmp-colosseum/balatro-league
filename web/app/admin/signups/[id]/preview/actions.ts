@@ -12,7 +12,7 @@ import { setPlacementRules } from "@/lib/placement-rules";
 import { parseShapeParams } from "@/lib/season-shape-core";
 import type { TierConfig } from "@/lib/season-plan";
 
-// Save the promotion/relegation + structure rules from the preview page, then
+// Save the league-wide size + opponents rules from the preview page, then
 // reload so the projection reflects them.
 export async function savePlacementRules(formData: FormData) {
   const { user } = await requireAdmin();
@@ -25,10 +25,6 @@ export async function savePlacementRules(formData: FormData) {
     {
       topFixedSize: num("topFixedSize", 0, 6),
       defaultOpponentsPerPlayer: num("defaultOpponentsPerPlayer", 1, 4), // dflt 4 matches DEFAULT_PLACEMENT_RULES
-      tightenTopTiers: formData.get("tightenTopTiers") != null,
-      swapThreshold: num("swapThreshold", 1, 8),
-      baseSwap: num("baseSwap", 0, 1),
-      bigSwap: num("bigSwap", 0, 2),
     },
     user.discordId,
   );

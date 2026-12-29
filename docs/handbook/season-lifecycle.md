@@ -127,16 +127,19 @@ history uses `/admin/signups/{id}/build` instead.
   except those promoted or relegated by finishing position. New players are
   slotted by MMR against each division's average. If a division overflows,
   only new players are moved.
-- Promotion and relegation counts are written onto each division at build
-  time (`Division.promoteCount`, `Division.relegateCount`) using the
-  `placement_rules` config JSON (`web/lib/placement-rules.ts`). Defaults:
-  Legendary capped at 6 and always 1 up / 1 down at its boundary; every other
-  boundary swaps `baseSwap` players, or `bigSwap` when both neighbouring
-  divisions have at least `swapThreshold` (8) members. Both defaults are
-  currently 2, so division size does not change the count unless the config
-  is edited. End-of-season uses these stored counts; it does not recompute
-  them.
-- The organiser sets the final counts by hand per division after building
+- How many players move up and down is stored on each division
+  (`Division.promoteCount`, `Division.relegateCount`) and nowhere else. The
+  build sets 2 up / 2 down for a division with more than 8 active players and
+  1 up / 1 down for everyone else, Legendary included
+  (`web/lib/movement-counts.ts`). It runs once, at build. Moving players or
+  late sign-ups afterwards does not change it.
+- Standings, "At stake", season end and the next season's build all read
+  those stored counts. The next build uses the counts of the division a player
+  finished in; someone back from a gap uses the last division they played in.
+  The top division never promotes and the bottom one never relegates.
+- Legendary's soft size (6) is `topFixedSize` in the `placement_rules` config
+  JSON, edited under "League-wide defaults" on the preview page.
+- The organiser can change the counts per division on `/admin/divisions`
   (for example 1 up / 1 down in a small division), and those manual values
   are the source of truth. Each division's channel welcome and standings
   show its own stored counts, so players always see the real number. Do not
@@ -273,10 +276,7 @@ is live or ended. Below the tracks: the "New players" card and "Also useful".
 
 ## Things to know that are not obvious
 
-- Promotion and relegation counts are frozen at build time. Changing
-  `placement_rules` mid-season does not change what end-season will do.
-- Two default sets exist: `placement-rules.ts` says `baseSwap` 2, while
-  `buildOwenPlacement` in `owen-placement.ts` defaults to 1 when called with
-  nothing. Production passes the config value, so the 2 wins today.
+- Changing a division's up/down counts mid-season moves the lines on the
+  standings straight away and changes who moves at season end.
 - The fallback "N days after start" for auto-open is a trap for a season
   without a planned end date.

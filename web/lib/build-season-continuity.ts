@@ -16,6 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { formatSeasonLabel, nextSeasonNumber } from "@/lib/format-season";
 import { isActiveBan } from "@/lib/bans";
+import { applyMovementCountsBySize } from "@/lib/movement-counts";
 import { loadContinuityPlacement } from "@/lib/loaders/continuity";
 import type { TierConfig } from "@/lib/season-plan";
 import {
@@ -367,6 +368,7 @@ export async function buildSeasonFromContinuity(
         if (divisionId && player) addMember(divisionId, player.id, player.rating);
       }
       await tx.divisionMember.createMany({ data: memberRows });
+      await applyMovementCountsBySize(targetSeasonId, tx);
 
       // Link the draft to the round, but DON'T mark it BUILT: creating/refreshing
       // an editable draft to arrange it must NOT close Discord sign-ups (the Sign Up
@@ -381,9 +383,6 @@ export async function buildSeasonFromContinuity(
 
   if (outcome.kind !== "done") return outcome.kind;
   const { seasonId: targetSeasonId, number, mode, placed, carried, previousLayout } = outcome;
-
-  // (The draft is committed here. A step that uses the global prisma client,
-  // such as applyMovementCountsBySize(targetSeasonId), belongs right after this line.)
 
   recordAudit({
     actor,
