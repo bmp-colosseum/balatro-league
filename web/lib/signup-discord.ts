@@ -5,8 +5,9 @@
 
 import { prisma } from "@/lib/prisma";
 import { editChannelMessage, type ComponentActionRow, type MessageEmbed } from "@/lib/discord";
+import { LEAGUE_ORIGIN } from "@/lib/hosts";
 
-const LOGO_URL = `${(process.env.NEXTAUTH_URL ?? "").replace(/\/+$/, "") || "https://www.balatroleague.com"}/Balatro_League.png`;
+const LOGO_URL = `${(process.env.NEXTAUTH_URL ?? "").replace(/\/+$/, "") || LEAGUE_ORIGIN}/Balatro_League.png`;
 const DEFAULT_SEASON_LENGTH_DAYS = 14;
 
 // Configured play-window length (days), default two weeks. Mirrors the bot.

@@ -17,7 +17,7 @@
 import type { DiscordStatusInfo } from "./bot-health.js";
 
 const STATUS_URL = "https://discordstatus.com/api/v2/status.json";
-const USER_AGENT = "BalatroLeagueBot/1.0 (+https://balatroleague.com)";
+const USER_AGENT = "BalatroLeagueBot/1.0 (+https://league.bmpcolosseum.com)";
 // Short on purpose -- this must never make the 60s health tick noticeably
 // slower. A slow/unreachable status page degrades to "unknown", not a
 // blocked tick.

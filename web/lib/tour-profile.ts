@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { TOUR_ORIGIN } from "./hosts";
 
 // Resolve a person's Team Tour profile PATH by their Discord id, server-side, via the Tour's
 // authenticated resolver -- so we can link to it WITHOUT putting the raw Discord id in public
@@ -24,4 +25,4 @@ export const tourProfilePath = cache(async (discordId: string): Promise<string |
 });
 
 // The Team Tour site's public base URL for building the outbound href.
-export const TOUR_PUBLIC_URL = process.env.NEXT_PUBLIC_TOUR_URL || "https://tour.balatroleague.com";
+export const TOUR_PUBLIC_URL = process.env.NEXT_PUBLIC_TOUR_URL || TOUR_ORIGIN;

@@ -43,7 +43,7 @@ export function startHealthCheck(): void {
       return;
     }
     res.writeHead(404, { "Content-Type": "text/plain" });
-    res.end("Not found — the bot has no public pages. Visit www.balatroleague.com for the dashboard.");
+    res.end("Not found — the bot has no public pages. Visit league.bmpcolosseum.com for the dashboard.");
   });
   server.listen(port, () => {
     console.log(`[healthcheck] listening on :${port}`);

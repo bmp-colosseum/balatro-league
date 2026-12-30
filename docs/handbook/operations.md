@@ -56,8 +56,9 @@ Steps:
    (`Dockerfile.league-bot` CMD). The web never runs migrations.
 4. Best effort: roll `league-web-dev` in the `balatro-dev` project, prune
    images. Neither can fail the job.
-5. Verify from outside: curl `https://balatroleague.com` for up to 90
-   seconds; on failure dump the web containers' logs and fail.
+5. Verify from outside: curl `https://league.bmpcolosseum.com/api/health`
+   for up to 90 seconds and require exactly HTTP 200 (a redirect does not
+   pass); on failure dump the web containers' logs and fail.
 6. Post the outcome to the devops Discord channel via `DEPLOY_WEBHOOK_URL`
    read from `secrets.env`.
 
@@ -151,7 +152,8 @@ optional, or feature-flag it. Keep migrations additive (expand/contract).
 `balatro` compose project (runner label `balatro`, same `versions.env`,
 `TOUR_WEB_TAG` and `TOUR_BOT_TAG`, `tour-web-a` and `tour-web-b` behind
 Traefik). It reads this league's database read-only through the `tour_ro`
-role and shares the Discord sign-in cookie on `.balatroleague.com`.
+role and shares the Discord sign-in cookie on `.bmpcolosseum.com` (the League is `league.bmpcolosseum.com`,
+the Tour `teamtour.bmpcolosseum.com`; the old `balatroleague.com` hosts redirect).
 
 Its `deploy.yml` has two manual inputs:
 

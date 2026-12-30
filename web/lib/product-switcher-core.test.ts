@@ -9,13 +9,13 @@ describe("productSwitcherRows", () => {
 
   it("League row points at the root domain and is always marked current (this app IS the League)", () => {
     const [league] = productSwitcherRows(null);
-    expect(league.href).toBe("https://balatroleague.com");
+    expect(league.href).toBe("https://league.bmpcolosseum.com");
     expect(league.current).toBe(true);
   });
 
   it("Tour row points at the Tour subdomain and is never marked current", () => {
     const [, tour] = productSwitcherRows("Season 9");
-    expect(tour.href).toBe("https://tour.balatroleague.com");
+    expect(tour.href).toBe("https://teamtour.bmpcolosseum.com");
     expect(tour.current).toBe(false);
   });
 

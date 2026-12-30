@@ -26,7 +26,7 @@ export interface OnboardingGuideInput {
   seasonWindowLines: string[];
   // Link to the standings page (the web dashboard's "/", which merged
   // "/standings" into itself) -- the bot's DM needs the full URL Discord
-  // requires (e.g. "https://balatroleague.com"); the web page's own loader
+  // requires (e.g. "https://league.bmpcolosseum.com"); the web page's own loader
   // passes a relative "/" instead (ux-round4 L10), since
   // discordMarkdownToHtml renders a bare "/path" as a same-tab link.
   standingsUrl: string;

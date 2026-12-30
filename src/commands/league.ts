@@ -1,6 +1,6 @@
 // Slim /league command — initial server setup + role-tier bindings only.
 // Everything else (create-season, signups, assign-player, etc.) moved to
-// the web dashboard at www.balatroleague.com.
+// the web dashboard at league.bmpcolosseum.com.
 
 import {
   ChannelType,

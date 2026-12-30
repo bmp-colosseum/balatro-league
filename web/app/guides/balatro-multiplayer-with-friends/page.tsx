@@ -15,6 +15,7 @@ import { SiteNav } from "@/components/SiteNav";
 import { JsonLd } from "@/components/JsonLd";
 import { breadcrumbJsonLd, faqJsonLd } from "@/lib/json-ld";
 import { absoluteUrl, pageMetadata } from "@/lib/seo";
+import { TOUR_ORIGIN } from "@/lib/hosts";
 
 const TITLE = "How to Play Balatro Multiplayer With Friends (2026 Guide)";
 const PATH = "/guides/balatro-multiplayer-with-friends";
@@ -140,7 +141,7 @@ export default function PlayWithFriendsGuidePage() {
             <Link href="/how-it-works">how it works</Link> for the full rundown, or go straight to{" "}
             <Link href="/join">join the league</Link> to sign up for the next season. If you&apos;d rather play on
             a drafted team with conferences and playoffs instead of solo, the sister event is the{" "}
-            <a href="https://tour.balatroleague.com/" target="_blank" rel="noreferrer">
+            <a href={`${TOUR_ORIGIN}/`} target="_blank" rel="noreferrer">
               Pizza Power Team Tour
             </a>
             .

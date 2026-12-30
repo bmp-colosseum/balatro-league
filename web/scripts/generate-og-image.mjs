@@ -75,7 +75,7 @@ const svg = `
 
   <text x="${WIDTH / 2}" y="${HEIGHT - 60}" text-anchor="middle"
         font-family="Arial, 'Segoe UI', sans-serif" font-weight="400" font-size="22"
-        fill="${PAPER_DIM}">balatroleague.com</text>
+        fill="${PAPER_DIM}">league.bmpcolosseum.com</text>
 </svg>
 `;
 

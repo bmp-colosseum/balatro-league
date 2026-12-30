@@ -53,7 +53,7 @@ export default async function HostStatusPage() {
         <Callout type="info">
           This page runs ON the box -- if the box itself is down or off the network, this page will not
           load either. That blind spot is exactly what the external GitHub Actions uptime watchdog (
-          <code>.github/workflows/uptime.yml</code>) covers: it probes balatroleague.com from
+          <code>.github/workflows/uptime.yml</code>) covers: it probes league.bmpcolosseum.com from
           GitHub&apos;s own runners every ~5 minutes and posts to Discord when nothing answers, because a
           check running on the box can never report &quot;the box is unreachable&quot;.
         </Callout>

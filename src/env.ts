@@ -1,5 +1,6 @@
 import { config } from "dotenv";
 import { z } from "zod";
+import { DEFAULT_WEB_BASE_URL } from "./hosts.js";
 
 config();
 
@@ -37,7 +38,7 @@ const schema = z.object({
   // to prod; the TEST bot service sets this to its own web URL so links it
   // posts in the test Discord (division schedules, /league info, disputes)
   // point at the test site instead of prod. No trailing slash needed.
-  WEB_BASE_URL: z.string().url().default("https://www.balatroleague.com"),
+  WEB_BASE_URL: z.string().url().default(DEFAULT_WEB_BASE_URL),
 });
 
 const parsed = schema.safeParse(process.env);

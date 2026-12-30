@@ -4,7 +4,7 @@
 // continuous flow there, vs context-switching to the web dashboard.
 //
 // All other admin functions (season setup, signups, division assignment,
-// rankings, presets, etc.) live on www.balatroleague.com.
+// rankings, presets, etc.) live on league.bmpcolosseum.com.
 
 import {
   ChannelType,

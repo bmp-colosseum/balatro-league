@@ -5,10 +5,10 @@
 
 import { env } from "./env.js";
 
-// Normalised base, no trailing slash. e.g. "https://www.balatroleague.com".
+// Normalised base, no trailing slash. e.g. "https://league.bmpcolosseum.com".
 export const WEB_BASE = env.WEB_BASE_URL.replace(/\/+$/, "");
 
-// Bare host (no protocol) for prose mentions. e.g. "www.balatroleague.com".
+// Bare host (no protocol) for prose mentions. e.g. "league.bmpcolosseum.com".
 export const WEB_HOST = WEB_BASE.replace(/^https?:\/\//, "");
 
 // Build a full URL for a path. webUrl() → base; webUrl("standings") →

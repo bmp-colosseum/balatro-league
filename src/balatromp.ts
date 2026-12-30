@@ -17,7 +17,7 @@
 import { enhancementTier } from "./balatro-ranks.js";
 
 const TRPC_URL = "https://balatromp.com/api/trpc/leaderboard.get_user_rank";
-const USER_AGENT = "BalatroLeagueBot/1.0 (+https://balatroleague.com)";
+const USER_AGENT = "BalatroLeagueBot/1.0 (+https://league.bmpcolosseum.com)";
 const FETCH_TIMEOUT_MS = 10_000;
 const RANKED_CHANNEL_ID = "1";
 

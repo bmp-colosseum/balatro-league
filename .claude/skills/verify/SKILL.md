@@ -156,12 +156,12 @@ The scripts live in the Tour repo, not here: `prod-discord-message.sh` and
 Tour branch `chore/verify-prod-probe` today, 2026-10-14). Both are URL- and
 container-agnostic -- League just supplies its own parameters: bot container
 `balatro-league-bot-1`, env var `DISCORD_TOKEN`, ssh host alias `balatro`,
-site `https://balatroleague.com`.
+site `https://league.bmpcolosseum.com` (the old `balatroleague.com` redirects there).
 
 ```
 sh D:/balatro-team-tour/apps/tour/scripts/prod-discord-message.sh https://discord.com/channels/<guild>/<channel>/<message> --container balatro-league-bot-1
 sh D:/balatro-team-tour/apps/tour/scripts/prod-discord-message.sh <channelId> <messageId> --container balatro-league-bot-1
-node D:/balatro-team-tour/apps/tour/scripts/prod-probe.mjs "https://balatroleague.com/standings" --widths 1280,390 --eval "document.querySelectorAll('table').length" --out-dir <scratchpad>/prod-probe
+node D:/balatro-team-tour/apps/tour/scripts/prod-probe.mjs "https://league.bmpcolosseum.com/standings" --widths 1280,390 --eval "document.querySelectorAll('table').length" --out-dir <scratchpad>/prod-probe
 ```
 
 Playwright resolves from the Tour repo's own `node_modules` -- League's

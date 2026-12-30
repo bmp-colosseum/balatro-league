@@ -11,6 +11,8 @@
 // two subdomains, not client-side routes), so a plain <a>, not next/link's <Link>,
 // is the right element at the call site.
 
+import { LEAGUE_ORIGIN, TOUR_ORIGIN } from "./hosts";
+
 export interface ProductSwitcherRow {
   key: "league" | "tour";
   label: string;
@@ -31,8 +33,8 @@ export interface ProductSwitcherRow {
   current: boolean;
 }
 
-const LEAGUE_URL = "https://balatroleague.com";
-const TOUR_URL = "https://tour.balatroleague.com";
+const LEAGUE_URL = LEAGUE_ORIGIN;
+const TOUR_URL = TOUR_ORIGIN;
 
 const LEAGUE_DESCRIPTION = "Individual player league. Divisions, promotion and relegation, every season.";
 const TOUR_DESCRIPTION = "Balatro team tournament. Draft a roster, play weekly matchups, make the playoffs.";

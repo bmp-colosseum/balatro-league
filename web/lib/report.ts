@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { enqueueAnnounceResult, enqueueDm } from "@/lib/queue";
 import { recomputeDivisionStandings } from "@/lib/standings-cache";
 import { recordAudit } from "@/lib/audit";
+import { LEAGUE_ORIGIN } from "@/lib/hosts";
 
 // Compose the DM body sent to the opponent when a web-side report
 // confirms a match. Phrased from the opponent's POV so they don't have
@@ -252,7 +253,7 @@ export async function reportSetFromWeb(
   if (opponent?.discordId) {
     const reporterGames = reporterIsA ? gamesWonA : gamesWonB;
     const opponentGames = reporterIsA ? gamesWonB : gamesWonA;
-    const siteUrl = (process.env.NEXTAUTH_URL ?? "").replace(/\/+$/, "") || "https://www.balatroleague.com";
+    const siteUrl = (process.env.NEXTAUTH_URL ?? "").replace(/\/+$/, "") || LEAGUE_ORIGIN;
     enqueueDm({
       discordId: opponent.discordId,
       content: buildOpponentReportDm({

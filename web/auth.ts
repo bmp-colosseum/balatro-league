@@ -17,11 +17,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   // detection working correctly.
   trustHost: true,
   // Share the session cookie across sub-domains when AUTH_COOKIE_DOMAIN is set
-  // (e.g. ".balatroleague.com" in prod) so a login on www carries to the apex
-  // (and vice-versa) instead of forcing a re-auth on each. Unset locally / on
-  // the test service → NextAuth's host-only default, which works on localhost
-  // and the *.railway.app URL. (A cookie can't span two DIFFERENT domains, so
-  // this only unifies www + apex of one domain — not prod vs the test URL.)
+  // (".bmpcolosseum.com" in prod) so one login is shared by the League, the
+  // Tour and Gladiators subdomains (league./tour./gladiators.bmpcolosseum.com)
+  // instead of forcing a re-auth on each. Unset locally / on the test service
+  // -> NextAuth's host-only default, which works on localhost and the
+  // *.railway.app URL. (A cookie can't span two DIFFERENT domains, so this
+  // only unifies the subdomains of one domain, not prod vs the test URL.)
   ...(process.env.AUTH_COOKIE_DOMAIN
     ? (() => {
         const base = {
@@ -32,7 +33,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           domain: process.env.AUTH_COOKIE_DOMAIN,
         };
         // Domain-scope EVERY auth cookie — the session AND the short-lived OAuth
-        // flow cookies — so the whole login works across www + apex. Without a
+        // flow cookies — so the whole login works across subdomains. Without a
         // domain on the flow cookies, a login that starts on one host and returns
         // on the other loses the PKCE verifier -> "pkceCodeVerifier value could
         // not be parsed". csrfToken uses the __Host- prefix (which forbids a

@@ -262,16 +262,20 @@ jobs:
         if: ${{ github.event_name == 'push' || inputs.deploy }}
         run: |
           set -uo pipefail
+          # Exactly HTTP 200 -- a redirect (302 to a login page, or the old host's
+          # redirect to the new one) must NOT count as "came up".
           wait_for() { # url
-            local url="$1" deadline=$((SECONDS + 90))
-            until curl -sf -o /dev/null -m 5 "$url"; do
+            local url="$1" deadline=$((SECONDS + 90)) code
+            while true; do
+              code=$(curl -s -o /dev/null -m 5 -w "%{http_code}" "$url" || true)
+              [ "$code" = "200" ] && return 0
               [ "$SECONDS" -ge "$deadline" ] && return 1
               sleep 3
             done
           }
 
-          echo "== waiting for league-web (https://balatroleague.com) =="
-          if ! wait_for "https://balatroleague.com"; then
+          echo "== waiting for league-web (https://league.bmpcolosseum.com/api/health) =="
+          if ! wait_for "https://league.bmpcolosseum.com/api/health"; then
             echo "::error::league-web did not come up within 90s of the roll"
             cd /srv/balatro/repo/infra/compose
             E="--env-file /srv/balatro/versions.env --env-file /srv/balatro/secrets.env"

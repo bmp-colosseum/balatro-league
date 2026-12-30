@@ -6,9 +6,10 @@
 // gather the page's own subject (a player name, a division name) and pass in plain
 // strings.
 import type { Metadata } from "next";
+import { LEAGUE_ORIGIN } from "./hosts";
 
 // Overridable for staging -- same pattern as the sibling Tour's SITE_URL constant.
-export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://balatroleague.com";
+export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || LEAGUE_ORIGIN;
 export const SITE_NAME = "Balatro League";
 export const DEFAULT_OG_IMAGE = `${SITE_URL}/og-image.png`;
 
