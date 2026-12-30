@@ -18,7 +18,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
   // Share the session cookie across sub-domains when AUTH_COOKIE_DOMAIN is set
   // (".bmpcolosseum.com" in prod) so one login is shared by the League, the
-  // Tour and Gladiators subdomains (league./tour./gladiators.bmpcolosseum.com)
+  // Tour and Gladiators subdomains (league./teamtour./gladiators.bmpcolosseum.com)
   // instead of forcing a re-auth on each. Unset locally / on the test service
   // -> NextAuth's host-only default, which works on localhost and the
   // *.railway.app URL. (A cookie can't span two DIFFERENT domains, so this

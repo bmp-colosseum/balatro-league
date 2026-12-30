@@ -129,7 +129,8 @@ optional, or feature-flag it. Keep migrations additive (expand/contract).
 - Web: `GET /api/health` returns 503 while the drain file exists, otherwise
   pings the DB (one retry after 500 ms) and returns 200 or 503.
 - `uptime.yml` runs on GitHub-hosted runners every 5 minutes (deliberately
-  not on the box), curls both domains three times, and on failure posts to
+  not on the box), needs a 200 from `https://league.bmpcolosseum.com/api/health`
+  within three attempts, and on failure posts to
   Discord via `STATUS_WEBHOOK_URL`, mentioning `OWNER_DISCORD_ID`.
 
 ## Security and dependencies

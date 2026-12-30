@@ -4,7 +4,7 @@
 // future domain move is a one-file edit (guarded by hosts.test.ts).
 //
 // The bot (src/) is a separate package and keeps its own single constant in
-// src/hosts.ts; src/hosts.test.ts pins that the two agree.
+// src/hosts.ts; web/lib/hosts.test.ts pins that the two agree.
 //
 // Env overrides (NEXT_PUBLIC_SITE_URL, NEXT_PUBLIC_TOUR_URL, NEXTAUTH_URL) stay
 // with the callers; these are only the fallbacks used when no override is set.

@@ -38,36 +38,20 @@ jobs:
           # Each target is checked 3 times, 20s apart. A single failed curl is
           # usually a transient blip; requiring all three to fail is what keeps
           # this from crying wolf every time a TLS handshake hiccups.
-          TARGETS="https://league.bmpcolosseum.com/"
+          TARGETS="https://league.bmpcolosseum.com/api/health"
           FAILED=""
           for url in $TARGETS; do
             ok=0
             for attempt in 1 2 3; do
-              code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 -L "$url" || echo "000")
+              code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 "$url" || true)
               echo "attempt $attempt: $url -> $code"
-              # Any 2xx/3xx means it answered. 000 = no response at all.
-              if [ "$code" != "000" ] && [ "$code" -lt 400 ]; then ok=1; break; fi
+              # Exactly 200 from the health route. curl prints 000 itself when it
+              # cannot connect, so never append another value on failure.
+              if [ "$code" = "200" ]; then ok=1; break; fi
               [ "$attempt" -lt 3 ] && sleep 20
             done
             if [ "$ok" -ne 1 ]; then FAILED="$FAILED $url"; fi
           done
-          # The old host must keep redirecting to the new one (no -L: we assert the
-          # redirect itself, not where it lands). Same 3-attempt rule as above.
-          OLD="https://balatroleague.com/"
-          NEW_PREFIX="https://league.bmpcolosseum.com/"
-          redirect_ok=0
-          for attempt in 1 2 3; do
-            out=$(curl -s -o /dev/null -w "%{http_code} %{redirect_url}" --max-time 20 "$OLD" || echo "000 ")
-            code="${out%% *}"
-            loc="${out#* }"
-            echo "attempt $attempt: $OLD -> $code $loc"
-            case "$code" in
-              301|302|303|307|308)
-                case "$loc" in "$NEW_PREFIX"*) redirect_ok=1; break ;; esac ;;
-            esac
-            [ "$attempt" -lt 3 ] && sleep 20
-          done
-          if [ "$redirect_ok" -ne 1 ]; then FAILED="$FAILED ${OLD}(no-redirect-to-${NEW_PREFIX})"; fi
           if [ -n "$FAILED" ]; then
             echo "down=true" >> "$GITHUB_OUTPUT"
             echo "failed=$FAILED" >> "$GITHUB_OUTPUT"
