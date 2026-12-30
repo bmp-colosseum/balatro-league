@@ -10,7 +10,7 @@ import { isDiscordIdBanned } from "@/lib/bans";
 async function currentDiscordIdOrRedirect(): Promise<string> {
   const session = await auth();
   const discordId = (session?.user as { discordId?: string } | undefined)?.discordId;
-  if (!discordId) redirect("/auth/signin?callbackUrl=%2Fjoin");
+  if (!discordId) redirect("/auth/signin?from=%2Fjoin");
   return discordId;
 }
 

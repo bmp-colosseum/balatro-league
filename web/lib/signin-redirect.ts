@@ -20,3 +20,24 @@ export function safeSignInRedirect(from: string | null | undefined, fallback = "
   if (/[\s<>]/.test(from)) return fallback;
   return from;
 }
+
+/**
+ * Where a FAILED sign-in was heading, from Auth.js's callback-url cookie (a full URL). Auth.js
+ * redirects a failed return with only `?error=`, so the cookie is the only record. Auth pages are
+ * dropped so a retry cannot loop. Pass the result through safeSignInRedirect.
+ */
+export function pathFromCallbackUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  let url: URL;
+  let decodedPath: string;
+  try {
+    url = new URL(raw);
+    // Decoded, so an encoded "/%61uth/signin" is recognised too.
+    decodedPath = decodeURIComponent(url.pathname);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+  if (/^\/(api\/)?auth(\/|$)/.test(decodedPath)) return undefined;
+  return `${url.pathname}${url.search}`;
+}

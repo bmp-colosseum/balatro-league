@@ -130,7 +130,7 @@ export default async function JoinPage({
               So your signup links to your account. No password needed.
             </p>
             <Link
-              href="/auth/signin?callbackUrl=%2Fjoin"
+              href="/auth/signin?from=%2Fjoin"
               style={{
                 display: "inline-block",
                 marginTop: 10,

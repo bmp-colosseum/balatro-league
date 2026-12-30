@@ -11,7 +11,9 @@ When a season's signups are open, click **Sign Up** in `#league-signups`, or go 
 ### What happens when I sign in on the site?
 Clicking a gated link while logged out (Report a match, Players) sends you to Discord
 login, then brings you back to that exact page afterward. Landing on `/auth/signin`
-directly (not via a gated link) takes you to your profile instead.
+directly (not via a gated link) takes you to your profile instead. If a sign-in doesn't
+go through, you return to the sign-in page with a message; try again and you'll still
+end up on the page you wanted.
 
 ### How am I placed into a division?
 The admins seed you, weighing — **in order** — your **previous-season finish** (if

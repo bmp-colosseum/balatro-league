@@ -109,5 +109,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   pages: {
     // Use our own logged-out landing rather than the default Auth.js page
     signIn: "/auth/signin",
+    // A failed return from Discord lands there too, with a retry message
+    error: "/auth/signin",
   },
 });
